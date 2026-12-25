@@ -3,6 +3,7 @@ import {
   Group,
   Image as KonvaImage,
   Layer,
+  Line,
   Rect as KonvaRect,
   Stage,
 } from "react-konva";
@@ -26,6 +27,7 @@ import {
   resizeRectByHandle,
   screenToImagePoint,
 } from "../tools/rectangle/rectMath";
+import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
 
 interface ImageCanvasProps {
   onOpenImageDialog: () => void;
@@ -124,6 +126,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const stagePos = useEditorStore((s) => s.stagePos);
   const viewportSize = useEditorStore((s) => s.viewportSize);
   const selection = useEditorStore((s) => s.selection);
+  const sprite = useEditorStore((s) => s.sprite);
+  const trimPreviewBounds = useEditorStore((s) => s.trimPreviewBounds);
 
   const setViewportSize = useEditorStore((s) => s.setViewportSize);
   const setZoomAndPos = useEditorStore((s) => s.setZoomAndPos);
@@ -267,6 +271,11 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     );
   }, [orientedSize, flipH, flipV]);
 
+  const spritePreview = useMemo(() => {
+    if (!orientedSize || activeTool !== "sprite") return null;
+    return computeSpriteGridPreview(orientedSize.width, orientedSize.height, sprite);
+  }, [activeTool, orientedSize, sprite]);
+
   const getModifiers = useCallback(
     (evt: MouseEvent | KeyboardEvent): ModifierFlags => ({
       shift: evt.shiftKey,
@@ -302,6 +311,14 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         const lower = e.key.toLowerCase();
         if (lower === "m") {
           setActiveTool("rectangle");
+          return;
+        }
+        if (lower === "g") {
+          setActiveTool("sprite");
+          return;
+        }
+        if (lower === "t") {
+          setActiveTool("trim");
           return;
         }
         if (lower === "h") {
@@ -384,6 +401,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       }
 
       if (e.evt.button !== 0) return;
+
+      // Only draw/move/resize selection when rectangle tool is active
+      if (activeTool !== "rectangle") return;
 
       const imgPt = screenToImagePoint(
         pointer,
@@ -469,6 +489,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       if (!interaction) {
         if (spacePressedRef.current || activeTool === "hand") {
           setCursorStyle("grab");
+        } else if (activeTool !== "rectangle") {
+          setCursorStyle("default");
         } else if (selection) {
           const handle = hitTestHandle(imgPt, selection, liveZoomRef.current);
           if (handle) {
@@ -629,9 +651,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
             )}
           </Layer>
 
-          {/* Lightweight selection overlay layer */}
+          {/* Lightweight overlay layer (selection, sprite grid, or trim bounds) */}
           <Layer listening={false}>
-            {selection && (
+            {(activeTool === "rectangle" || activeTool === "hand") && selection && (
               <>
                 <KonvaRect
                   x={0}
@@ -708,6 +730,123 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                     />
                   );
                 })}
+              </>
+            )}
+
+            {activeTool === "sprite" && spritePreview && !spritePreview.error && (
+              <>
+                {spritePreview.cells.length <= 2500 ? (
+                  spritePreview.cells.map((cell) => (
+                    <KonvaRect
+                      key={cell.index}
+                      x={cell.x}
+                      y={cell.y}
+                      width={cell.width}
+                      height={cell.height}
+                      stroke={spritePreview.isExact ? "#38bdf8" : "#f59e0b"}
+                      strokeWidth={1 / zoom}
+                      perfectDrawEnabled={false}
+                    />
+                  ))
+                ) : (
+                  <>
+                    {/* Fast line fallback for very dense grids */}
+                    {Array.from({ length: spritePreview.columns + 1 }, (_, c) => {
+                      const x =
+                        sprite.margin +
+                        sprite.offsetX +
+                        c * (spritePreview.cellWidth + sprite.spacing);
+                      return (
+                        <Line
+                          key={`v-${c}`}
+                          points={[x, 0, x, orientedSize.height]}
+                          stroke="#38bdf8"
+                          strokeWidth={1 / zoom}
+                          perfectDrawEnabled={false}
+                        />
+                      );
+                    })}
+                    {Array.from({ length: spritePreview.rows + 1 }, (_, r) => {
+                      const y =
+                        sprite.margin +
+                        sprite.offsetY +
+                        r * (spritePreview.cellHeight + sprite.spacing);
+                      return (
+                        <Line
+                          key={`h-${r}`}
+                          points={[0, y, orientedSize.width, y]}
+                          stroke="#38bdf8"
+                          strokeWidth={1 / zoom}
+                          perfectDrawEnabled={false}
+                        />
+                      );
+                    })}
+                  </>
+                )}
+              </>
+            )}
+
+            {activeTool === "trim" && trimPreviewBounds && (
+              <>
+                <KonvaRect
+                  x={0}
+                  y={0}
+                  width={orientedSize.width}
+                  height={trimPreviewBounds.y}
+                  fill="rgba(0, 0, 0, 0.55)"
+                  perfectDrawEnabled={false}
+                />
+                <KonvaRect
+                  x={0}
+                  y={trimPreviewBounds.y + trimPreviewBounds.height}
+                  width={orientedSize.width}
+                  height={Math.max(
+                    0,
+                    orientedSize.height -
+                      (trimPreviewBounds.y + trimPreviewBounds.height)
+                  )}
+                  fill="rgba(0, 0, 0, 0.55)"
+                  perfectDrawEnabled={false}
+                />
+                <KonvaRect
+                  x={0}
+                  y={trimPreviewBounds.y}
+                  width={trimPreviewBounds.x}
+                  height={trimPreviewBounds.height}
+                  fill="rgba(0, 0, 0, 0.55)"
+                  perfectDrawEnabled={false}
+                />
+                <KonvaRect
+                  x={trimPreviewBounds.x + trimPreviewBounds.width}
+                  y={trimPreviewBounds.y}
+                  width={Math.max(
+                    0,
+                    orientedSize.width -
+                      (trimPreviewBounds.x + trimPreviewBounds.width)
+                  )}
+                  height={trimPreviewBounds.height}
+                  fill="rgba(0, 0, 0, 0.55)"
+                  perfectDrawEnabled={false}
+                />
+                <KonvaRect
+                  x={trimPreviewBounds.x}
+                  y={trimPreviewBounds.y}
+                  width={trimPreviewBounds.width}
+                  height={trimPreviewBounds.height}
+                  stroke="#34d399"
+                  strokeWidth={strokeWidth}
+                  perfectDrawEnabled={false}
+                />
+                <KonvaRect
+                  x={trimPreviewBounds.x}
+                  y={trimPreviewBounds.y}
+                  width={trimPreviewBounds.width}
+                  height={trimPreviewBounds.height}
+                  stroke="#ffffff"
+                  strokeWidth={strokeWidth}
+                  dash={[6 / zoom, 6 / zoom]}
+                  perfectDrawEnabled={false}
+                />
               </>
             )}
           </Layer>

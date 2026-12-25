@@ -1,5 +1,5 @@
 import React from "react";
-import { Hand, SquareDashed } from "lucide-react";
+import { Grid3x3, Hand, Scan, SquareDashed } from "lucide-react";
 import { ActiveTool, useEditorStore } from "../store/useEditorStore";
 
 interface ToolDefinition {
@@ -18,6 +18,22 @@ const TOOLS: ToolDefinition[] = [
     tooltip:
       "Seleção Retangular (M) — Shift: proporção/quadrado, Alt ou Ctrl: centro, Espaço ao desenhar: reposicionar, Setas: mover 1/10 px",
     icon: <SquareDashed size={17} strokeWidth={1.75} />,
+  },
+  {
+    id: "sprite",
+    label: "Grade de Sprites",
+    shortcut: "G",
+    tooltip:
+      "Grade de Sprites (G) — Fatiar sprite sheet por célula ou colunas/linhas com prévia e exportação para subpasta",
+    icon: <Grid3x3 size={17} strokeWidth={1.75} />,
+  },
+  {
+    id: "trim",
+    label: "Menor Área",
+    shortcut: "T",
+    tooltip:
+      "Menor Área e Caixa Comum (T) — Remove bordas transparentes automaticamente ou alinha várias camadas em lote",
+    icon: <Scan size={17} strokeWidth={1.75} />,
   },
   {
     id: "hand",
