@@ -84,10 +84,10 @@ No Linux, o Tauri usa o WebKitGTK. Testar o desempenho do Canvas com imagens gra
 | Arrastar dentro da área | Move a seleção, sem mover a imagem |
 | Arrastar alças dos cantos ou lados | Redimensiona |
 | Shift + alça | Mantém a proporção (quadrado continua quadrado) |
-| Alt + alça | Redimensiona a partir do centro |
-| Shift + Alt + alça | Proporcional e a partir do centro |
+| Alt ou Ctrl + alça | Redimensiona a partir do centro |
+| Shift + Alt/Ctrl + alça | Proporcional e a partir do centro |
 | Shift ao desenhar | Quadrado ou círculo perfeito |
-| Alt ao desenhar | Desenha a partir do centro |
+| Alt ou Ctrl ao desenhar | Desenha a partir do centro |
 | Espaço enquanto desenha | Reposiciona a área sem soltar o mouse |
 | Setas / Shift + setas | Move 1 px / 10 px |
 
@@ -99,13 +99,13 @@ Somar e subtrair seleção vale quando Shift ou Alt já estão pressionados **an
 | Arrastar por dentro | Move a área |
 | Arrastar um canto ou uma borda | Redimensiona |
 | Shift + arrastar um canto | Altura e largura crescem juntas, mantendo a proporção |
-| Alt + arrastar | Redimensiona a partir do centro |
-| Shift + Alt + arrastar um canto | Mantém a proporção a partir do centro |
+| Alt ou Ctrl + arrastar | Redimensiona a partir do centro |
+| Shift + Alt/Ctrl + arrastar um canto | Mantém a proporção a partir do centro |
 | Setas | Move 1 px |
 | Shift + setas | Move 10 px |
 | Espaço durante o desenho | Reposiciona a área sem soltar o mouse |
 
-Shift e Alt **pressionados antes de iniciar uma nova seleção** somam ou subtraem. Durante o desenho ou ao puxar um canto, controlam proporção e centro. No Linux, alguns ambientes usam Alt + arrastar para mover janelas: testar e permitir trocar a tecla.
+Shift e Alt **pressionados antes de iniciar uma nova seleção** somam ou subtraem. Durante o desenho ou ao puxar um canto, Shift controla a proporção e Alt ou Ctrl controlam o redimensionamento a partir do centro (sem configuração, garantindo compatibilidade no Linux caso o ambiente use Alt + arrastar para mover janelas).
 
 ### 4.3 Ações
 - **Cortar e exportar:** salva a área selecionada.

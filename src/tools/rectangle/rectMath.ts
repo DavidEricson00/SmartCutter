@@ -1,5 +1,8 @@
 export type Rotation = 0 | 90 | 180 | 270;
 
+export const MIN_ZOOM = 0.02;
+export const MAX_ZOOM = 32;
+
 export interface Point {
   x: number;
   y: number;
@@ -21,10 +24,21 @@ export type HandleId = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 export interface ModifierFlags {
   shift: boolean;
-  center: boolean; // Alt by default, or Ctrl if user switched on Linux
+  center: boolean; // Alt or Ctrl
 }
 
-export function getOrientedSize(origWidth: number, origHeight: number, rotation: Rotation): Size {
+export function isCenterModifierActive(evt: {
+  altKey: boolean;
+  ctrlKey: boolean;
+}): boolean {
+  return evt.altKey || evt.ctrlKey;
+}
+
+export function getOrientedSize(
+  origWidth: number,
+  origHeight: number,
+  rotation: Rotation
+): Size {
   if (rotation === 90 || rotation === 270) {
     return { width: origHeight, height: origWidth };
   }
@@ -50,6 +64,25 @@ export function getKonvaImagePlacement(
     case 270:
       return { x: 0, y: origWidth, rotation: 270 };
   }
+}
+
+/**
+ * Konva Group transform applied over the rotated image so horizontal/vertical
+ * flips keep the image inside [0, viewWidth] x [0, viewHeight], matching Rust's
+ * rotate -> fliph -> flipv pipeline.
+ */
+export function getKonvaFlipGroupProps(
+  viewWidth: number,
+  viewHeight: number,
+  flipH: boolean,
+  flipV: boolean
+): { x: number; y: number; scaleX: number; scaleY: number } {
+  return {
+    x: flipH ? viewWidth : 0,
+    y: flipV ? viewHeight : 0,
+    scaleX: flipH ? -1 : 1,
+    scaleY: flipV ? -1 : 1,
+  };
 }
 
 export function rotateCW(rotation: Rotation): Rotation {
@@ -86,8 +119,79 @@ export function rotateRect90CCW(rect: Rect, viewW: number, viewH: number): Rect 
   };
 }
 
+/**
+ * Mirrors a selection rect horizontally inside [0, viewW].
+ */
+export function flipRectHorizontal(rect: Rect, viewW: number): Rect {
+  return {
+    x: viewW - (rect.x + rect.width),
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+/**
+ * Mirrors a selection rect vertically inside [0, viewH].
+ */
+export function flipRectVertical(rect: Rect, viewH: number): Rect {
+  return {
+    x: rect.x,
+    y: viewH - (rect.y + rect.height),
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Computes zoom and stage position to fit `orientedSize` cleanly inside `viewportSize`.
+ */
+export function computeFitView(
+  orientedSize: Size,
+  viewportSize: Size,
+  padding = 40
+): { zoom: number; stagePos: Point } {
+  const availW = Math.max(64, viewportSize.width - padding * 2);
+  const availH = Math.max(64, viewportSize.height - padding * 2);
+  const zoom = clamp(
+    Math.min(availW / orientedSize.width, availH / orientedSize.height),
+    MIN_ZOOM,
+    MAX_ZOOM
+  );
+  const x = Math.round((viewportSize.width - orientedSize.width * zoom) / 2);
+  const y = Math.round((viewportSize.height - orientedSize.height * zoom) / 2);
+  return { zoom, stagePos: { x, y } };
+}
+
+/**
+ * Zooms to `targetZoom` while keeping the current viewport center fixed on the same image pixel.
+ */
+export function computeCenteredZoom(
+  currentZoom: number,
+  currentPos: Point,
+  targetZoom: number,
+  viewportSize: Size
+): { zoom: number; stagePos: Point } {
+  const nextZoom = clamp(targetZoom, MIN_ZOOM, MAX_ZOOM);
+  const center = {
+    x: viewportSize.width / 2,
+    y: viewportSize.height / 2,
+  };
+  const worldCenter = {
+    x: (center.x - currentPos.x) / currentZoom,
+    y: (center.y - currentPos.y) / currentZoom,
+  };
+  return {
+    zoom: nextZoom,
+    stagePos: {
+      x: Math.round(center.x - worldCenter.x * nextZoom),
+      y: Math.round(center.y - worldCenter.y * nextZoom),
+    },
+  };
 }
 
 export function clampRectToBounds(rect: Rect, bounds: Size): Rect {
@@ -118,7 +222,7 @@ export function clampRectToBounds(rect: Rect, bounds: Size): Rect {
 /**
  * Computes a newly drawn rectangle from `anchor` to `current`.
  * - shift: perfect square
- * - center (Alt): anchor is the center
+ * - center (Alt or Ctrl): anchor is the center
  */
 export function computeDrawnRect(
   anchor: Point,
@@ -179,7 +283,7 @@ export function moveRect(start: Rect, dx: number, dy: number, bounds: Size): Rec
  * Resizes `start` rectangle by dragging `handle` to `pointer` (in oriented image pixels).
  * Supports:
  * - shift: preserve initial aspect ratio
- * - center (Alt): resize symmetrically around initial center
+ * - center (Alt or Ctrl): resize symmetrically around initial center
  * - shift + center: preserve aspect ratio around initial center
  */
 export function resizeRectByHandle(
@@ -206,7 +310,6 @@ export function resizeRectByHandle(
   const hasS = handle.includes("s");
   const isCorner = (hasW || hasE) && (hasN || hasS);
 
-  // Compute raw target box before aspect/clamping
   let left = left0;
   let right = right0;
   let top = top0;
@@ -235,7 +338,6 @@ export function resizeRectByHandle(
       }
     }
 
-    // Clamp symmetrically around center so center doesn't drift when hitting edges
     const maxHalfW = Math.min(cx, bounds.width - cx);
     const maxHalfH = Math.min(cy, bounds.height - cy);
 
@@ -257,7 +359,6 @@ export function resizeRectByHandle(
     top = cy - halfH;
     bottom = cy + halfH;
   } else {
-    // Anchor is the opposite edge/corner
     if (hasW) left = clamp(pointer.x, 0, right0 - 1);
     if (hasE) right = clamp(pointer.x, left0 + 1, bounds.width);
     if (hasN) top = clamp(pointer.y, 0, bottom0 - 1);
