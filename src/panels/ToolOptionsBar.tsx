@@ -8,11 +8,13 @@ import {
   Images,
   Maximize,
   Maximize2,
+  Plus,
   RotateCcw,
   Save,
   Scan,
   SlidersHorizontal,
   SquareDashed,
+  Trash2,
   X,
 } from "lucide-react";
 import { ScrubNumberInput } from "../components/ScrubNumberInput";
@@ -37,6 +39,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   const images = useEditorStore((s) => s.images);
   const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
+  const areas = useEditorStore((s) => s.areas);
+  const activeAreaIndex = useEditorStore((s) => s.activeAreaIndex);
   const selection = useEditorStore((s) => s.selection);
   const keepArea = useEditorStore((s) => s.keepArea);
   const sprite = useEditorStore((s) => s.sprite);
@@ -47,6 +51,9 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   const trimPreviewLoading = useEditorStore((s) => s.trimPreviewLoading);
 
   const setSelection = useEditorStore((s) => s.setSelection);
+  const addCropArea = useEditorStore((s) => s.addCropArea);
+  const selectCropArea = useEditorStore((s) => s.selectCropArea);
+  const removeActiveCropArea = useEditorStore((s) => s.removeActiveCropArea);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
   const updateSprite = useEditorStore((s) => s.updateSprite);
   const resetSprite = useEditorStore((s) => s.resetSprite);
@@ -178,6 +185,41 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
           <div className="bar-divider" />
 
           <div className="options-actions">
+            <button
+              type="button"
+              className="btn-flat"
+              onClick={addCropArea}
+              disabled={!image || !selection}
+              title="Adicionar nova área de recorte"
+            >
+              <Plus size={13} />
+              <span>Área</span>
+            </button>
+            {areas.length > 1 && (
+              <>
+                <div className="area-pills" role="group" aria-label="Áreas numeradas">
+                  {areas.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`area-pill${idx === activeAreaIndex ? " is-active" : ""}`}
+                      onClick={() => selectCropArea(idx)}
+                      title={`Área ${idx + 1}`}
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn-flat"
+                  onClick={removeActiveCropArea}
+                  title="Excluir área selecionada (Delete)"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn-flat"

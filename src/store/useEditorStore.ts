@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  clampRectToBounds,
   computeCenteredZoom,
   computeFitView,
   flipRectHorizontal,
@@ -29,11 +30,23 @@ export interface ImageInfo {
 }
 
 export interface ImageDocState {
-  selection: Rect | null;
+  areas: Rect[];
+  activeAreaIndex: number;
   rotation: Rotation;
   flipH: boolean;
   flipV: boolean;
   dirty: boolean;
+}
+
+export interface SavedArea {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
 }
 
 export interface ExportResult {
@@ -80,11 +93,31 @@ export interface CloseQueueState {
 
 export type CloseQueueOutcome = "close-app" | "continue" | "done";
 
+export interface SizeMismatchPrompt {
+  area: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    sourceWidth: number;
+    sourceHeight: number;
+  };
+  mode: "single" | "batch";
+  targetPaths: string[];
+  resolvedItems: Array<{ sourcePath: string; rect: Rect }>;
+}
+
+export type LastCropAction =
+  | { kind: "rect"; areas: Rect[] }
+  | { kind: "sprite"; settings: SpriteSettings }
+  | { kind: "trim"; settings: TrimSettings };
+
 export type ActiveTool = "rectangle" | "hand" | "sprite" | "trim";
 export type ExportModalMode = "active" | "batch";
 
 const STORAGE_OUTPUT_DIR_KEY = "smart-cutter.outputDir";
 const STORAGE_SAVE_JSON_KEY = "smart-cutter.trimSaveJson";
+const STORAGE_SAVED_AREAS_KEY = "smart-cutter.savedAreas";
 
 function loadStoredString(key: string): string {
   try {
@@ -102,9 +135,37 @@ function saveStoredString(key: string, value: string): void {
   }
 }
 
+export function loadSavedAreasFromStorage(): SavedArea[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_SAVED_AREAS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is SavedArea =>
+        item &&
+        typeof item.id === "string" &&
+        typeof item.name === "string" &&
+        typeof item.x === "number" &&
+        typeof item.y === "number" &&
+        typeof item.width === "number" &&
+        typeof item.height === "number" &&
+        typeof item.sourceWidth === "number" &&
+        typeof item.sourceHeight === "number"
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistSavedAreas(areas: SavedArea[]): void {
+  saveStoredString(STORAGE_SAVED_AREAS_KEY, JSON.stringify(areas));
+}
+
 export function createDefaultDocState(): ImageDocState {
   return {
-    selection: null,
+    areas: [],
+    activeAreaIndex: -1,
     rotation: 0,
     flipH: false,
     flipV: false,
@@ -148,8 +209,14 @@ interface EditorState {
   zoom: number;
   stagePos: Point;
   viewportSize: Size;
+  areas: Rect[];
+  activeAreaIndex: number;
   selection: Rect | null;
   keepArea: boolean;
+  savedAreas: SavedArea[];
+  savedAreasModalOpen: boolean;
+  sizeMismatchPrompt: SizeMismatchPrompt | null;
+  lastCropAction: LastCropAction | null;
   cursorPos: Point | null;
   outputDir: string;
   outputName: string;
@@ -191,7 +258,17 @@ interface EditorState {
   zoomTo100: () => void;
   fitToScreen: () => void;
   setSelection: (rect: Rect | null) => void;
+  setAreas: (areas: Rect[], activeIndex?: number) => void;
+  addCropArea: () => void;
+  selectCropArea: (index: number) => void;
+  removeActiveCropArea: () => void;
   setKeepArea: (keep: boolean) => void;
+  saveCurrentAreaToLibrary: (name: string) => SavedArea | null;
+  renameSavedArea: (id: string, name: string) => void;
+  deleteSavedArea: (id: string) => void;
+  setSavedAreasModalOpen: (open: boolean) => void;
+  setSizeMismatchPrompt: (prompt: SizeMismatchPrompt | null) => void;
+  setLastCropAction: (action: LastCropAction | null) => void;
   setCursorPos: (pos: Point | null) => void;
   setOutputDir: (dir: string) => void;
   setOutputName: (name: string) => void;
@@ -220,8 +297,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   zoom: 1,
   stagePos: { x: 0, y: 0 },
   viewportSize: { width: 800, height: 600 },
+  areas: [],
+  activeAreaIndex: -1,
   selection: null,
   keepArea: false,
+  savedAreas: loadSavedAreasFromStorage(),
+  savedAreasModalOpen: false,
+  sizeMismatchPrompt: null,
+  lastCropAction: null,
   cursorPos: null,
   outputDir: loadStoredString(STORAGE_OUTPUT_DIR_KEY),
   outputName: "",
@@ -247,11 +330,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         { width: info.width, height: info.height },
         state.viewportSize
       );
+      const nextAreas = state.keepArea ? state.areas : [];
+      const nextAreaIdx = state.keepArea ? state.activeAreaIndex : -1;
+      const nextSel = nextAreaIdx >= 0 ? nextAreas[nextAreaIdx] ?? null : null;
       const doc = createDefaultDocState();
-      const sel = state.keepArea ? state.selection : null;
       return {
         images: [info],
-        docStates: { [info.path]: { ...doc, selection: sel } },
+        docStates: {
+          [info.path]: {
+            ...doc,
+            areas: nextAreas,
+            activeAreaIndex: nextAreaIdx,
+          },
+        },
         activeImageIndex: 0,
         image: info,
         rotation: 0,
@@ -259,7 +350,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         flipV: false,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: sel,
+        areas: nextAreas,
+        activeAreaIndex: nextAreaIdx,
+        selection: nextSel,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: info.stem,
@@ -295,6 +388,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeDoc.rotation
       );
       const fitted = computeFitView(oriented, state.viewportSize);
+      const nextAreas = state.keepArea ? state.areas : activeDoc.areas;
+      const nextAreaIdx = state.keepArea
+        ? state.activeAreaIndex
+        : activeDoc.activeAreaIndex;
+      const nextSel = nextAreaIdx >= 0 ? nextAreas[nextAreaIdx] ?? null : null;
 
       return {
         images: nextImages,
@@ -306,7 +404,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         flipV: activeDoc.flipV,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : activeDoc.selection,
+        areas: nextAreas,
+        activeAreaIndex: nextAreaIdx,
+        selection: nextSel,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -321,6 +421,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const doc = state.docStates[active.path] ?? createDefaultDocState();
       const oriented = getOrientedSize(active.width, active.height, doc.rotation);
       const fitted = computeFitView(oriented, state.viewportSize);
+      const nextAreas = state.keepArea ? state.areas : doc.areas;
+      const nextAreaIdx = state.keepArea
+        ? state.activeAreaIndex
+        : doc.activeAreaIndex;
+      const nextSel = nextAreaIdx >= 0 ? nextAreas[nextAreaIdx] ?? null : null;
 
       return {
         activeImageIndex: index,
@@ -330,7 +435,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         flipV: doc.flipV,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : doc.selection,
+        areas: nextAreas,
+        activeAreaIndex: nextAreaIdx,
+        selection: nextSel,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -379,6 +486,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           rotation: 0,
           flipH: false,
           flipV: false,
+          areas: state.keepArea ? state.areas : [],
+          activeAreaIndex: state.keepArea ? state.activeAreaIndex : -1,
           selection: state.keepArea ? state.selection : null,
           trimPreviewBounds: null,
           spriteCount: null,
@@ -392,6 +501,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const doc = nextDocs[active.path] ?? createDefaultDocState();
       const oriented = getOrientedSize(active.width, active.height, doc.rotation);
       const fitted = computeFitView(oriented, state.viewportSize);
+      const nextAreas = state.keepArea ? state.areas : doc.areas;
+      const nextAreaIdx = state.keepArea
+        ? state.activeAreaIndex
+        : doc.activeAreaIndex;
+      const nextSel = nextAreaIdx >= 0 ? nextAreas[nextAreaIdx] ?? null : null;
 
       return {
         images: nextImages,
@@ -403,7 +517,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         flipV: doc.flipV,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : doc.selection,
+        areas: nextAreas,
+        activeAreaIndex: nextAreaIdx,
+        selection: nextSel,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -565,6 +681,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       rotation: 0,
       flipH: false,
       flipV: false,
+      areas: [],
+      activeAreaIndex: -1,
       selection: null,
       trimPreviewBounds: null,
       spriteCount: null,
@@ -591,25 +709,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         state.image.height,
         nextRot
       );
-      const nextSel = state.selection
-        ? rotateRect90CW(state.selection, prevSize.width, prevSize.height)
-        : null;
+      const nextAreas = state.areas.map((r) =>
+        rotateRect90CW(r, prevSize.width, prevSize.height)
+      );
+      const nextSel =
+        state.activeAreaIndex >= 0 ? nextAreas[state.activeAreaIndex] ?? null : null;
       const fitted = computeFitView(nextSize, state.viewportSize);
-      const nextDocs = {
-        ...state.docStates,
-        [state.image.path]: {
-          selection: nextSel,
-          rotation: nextRot,
-          flipH: nextFlipH,
-          flipV: nextFlipV,
-          dirty: true,
-        },
-      };
       return {
-        docStates: nextDocs,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            areas: nextAreas,
+            activeAreaIndex: state.activeAreaIndex,
+            rotation: nextRot,
+            flipH: nextFlipH,
+            flipV: nextFlipV,
+            dirty: true,
+          },
+        },
         rotation: nextRot,
         flipH: nextFlipH,
         flipV: nextFlipV,
+        areas: nextAreas,
         selection: nextSel,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
@@ -632,25 +753,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         state.image.height,
         nextRot
       );
-      const nextSel = state.selection
-        ? rotateRect90CCW(state.selection, prevSize.width, prevSize.height)
-        : null;
+      const nextAreas = state.areas.map((r) =>
+        rotateRect90CCW(r, prevSize.width, prevSize.height)
+      );
+      const nextSel =
+        state.activeAreaIndex >= 0 ? nextAreas[state.activeAreaIndex] ?? null : null;
       const fitted = computeFitView(nextSize, state.viewportSize);
-      const nextDocs = {
-        ...state.docStates,
-        [state.image.path]: {
-          selection: nextSel,
-          rotation: nextRot,
-          flipH: nextFlipH,
-          flipV: nextFlipV,
-          dirty: true,
-        },
-      };
       return {
-        docStates: nextDocs,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            areas: nextAreas,
+            activeAreaIndex: state.activeAreaIndex,
+            rotation: nextRot,
+            flipH: nextFlipH,
+            flipV: nextFlipV,
+            dirty: true,
+          },
+        },
         rotation: nextRot,
         flipH: nextFlipH,
         flipV: nextFlipV,
+        areas: nextAreas,
         selection: nextSel,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
@@ -666,22 +790,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         state.rotation
       );
       const nextFlipH = !state.flipH;
-      const nextSel = state.selection
-        ? flipRectHorizontal(state.selection, size.width)
-        : null;
-      const nextDocs = {
-        ...state.docStates,
-        [state.image.path]: {
-          selection: nextSel,
-          rotation: state.rotation,
-          flipH: nextFlipH,
-          flipV: state.flipV,
-          dirty: true,
-        },
-      };
+      const nextAreas = state.areas.map((r) => flipRectHorizontal(r, size.width));
+      const nextSel =
+        state.activeAreaIndex >= 0 ? nextAreas[state.activeAreaIndex] ?? null : null;
       return {
-        docStates: nextDocs,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            areas: nextAreas,
+            activeAreaIndex: state.activeAreaIndex,
+            rotation: state.rotation,
+            flipH: nextFlipH,
+            flipV: state.flipV,
+            dirty: true,
+          },
+        },
         flipH: nextFlipH,
+        areas: nextAreas,
         selection: nextSel,
       };
     }),
@@ -695,22 +820,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         state.rotation
       );
       const nextFlipV = !state.flipV;
-      const nextSel = state.selection
-        ? flipRectVertical(state.selection, size.height)
-        : null;
-      const nextDocs = {
-        ...state.docStates,
-        [state.image.path]: {
-          selection: nextSel,
-          rotation: state.rotation,
-          flipH: state.flipH,
-          flipV: nextFlipV,
-          dirty: true,
-        },
-      };
+      const nextAreas = state.areas.map((r) => flipRectVertical(r, size.height));
+      const nextSel =
+        state.activeAreaIndex >= 0 ? nextAreas[state.activeAreaIndex] ?? null : null;
       return {
-        docStates: nextDocs,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            areas: nextAreas,
+            activeAreaIndex: state.activeAreaIndex,
+            rotation: state.rotation,
+            flipH: state.flipH,
+            flipV: nextFlipV,
+            dirty: true,
+          },
+        },
         flipV: nextFlipV,
+        areas: nextAreas,
         selection: nextSel,
       };
     }),
@@ -769,28 +895,223 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return computeFitView(size, state.viewportSize);
     }),
 
-  setSelection: (selection) =>
+  setSelection: (rect) =>
     set((state) => {
-      if (!state.image) return { selection };
+      let nextAreas: Rect[];
+      let nextIdx: number;
+
+      if (rect === null) {
+        nextAreas = [];
+        nextIdx = -1;
+      } else if (state.areas.length === 0 || state.activeAreaIndex < 0) {
+        nextAreas = [rect];
+        nextIdx = 0;
+      } else {
+        nextAreas = state.areas.map((a, i) => (i === state.activeAreaIndex ? rect : a));
+        nextIdx = state.activeAreaIndex;
+      }
+
+      if (!state.image) {
+        return { areas: nextAreas, activeAreaIndex: nextIdx, selection: rect };
+      }
+
       const existing =
         state.docStates[state.image.path] ?? createDefaultDocState();
       const hasTransforms =
         existing.rotation !== 0 || existing.flipH || existing.flipV;
-      const dirty = selection !== null ? true : hasTransforms;
+      const dirty = nextAreas.length > 0 ? true : hasTransforms;
+
       return {
-        selection,
+        areas: nextAreas,
+        activeAreaIndex: nextIdx,
+        selection: rect,
         docStates: {
           ...state.docStates,
           [state.image.path]: {
             ...existing,
-            selection,
+            areas: nextAreas,
+            activeAreaIndex: nextIdx,
             dirty,
           },
         },
       };
     }),
 
+  setAreas: (areas, activeIndex) =>
+    set((state) => {
+      const nextIdx =
+        areas.length === 0
+          ? -1
+          : activeIndex !== undefined
+            ? Math.max(0, Math.min(activeIndex, areas.length - 1))
+            : 0;
+      const nextSel = nextIdx >= 0 ? areas[nextIdx] : null;
+      if (!state.image) {
+        return { areas, activeAreaIndex: nextIdx, selection: nextSel };
+      }
+      const existing =
+        state.docStates[state.image.path] ?? createDefaultDocState();
+      const hasTransforms =
+        existing.rotation !== 0 || existing.flipH || existing.flipV;
+      return {
+        areas,
+        activeAreaIndex: nextIdx,
+        selection: nextSel,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            ...existing,
+            areas,
+            activeAreaIndex: nextIdx,
+            dirty: areas.length > 0 ? true : hasTransforms,
+          },
+        },
+      };
+    }),
+
+  addCropArea: () =>
+    set((state) => {
+      if (!state.image) return state;
+      const size = getOrientedSize(
+        state.image.width,
+        state.image.height,
+        state.rotation
+      );
+      const base = state.selection;
+      const raw: Rect = base
+        ? {
+            x: base.x + 24,
+            y: base.y + 24,
+            width: base.width,
+            height: base.height,
+          }
+        : {
+            x: Math.round(size.width * 0.25),
+            y: Math.round(size.height * 0.25),
+            width: Math.max(1, Math.round(size.width * 0.5)),
+            height: Math.max(1, Math.round(size.height * 0.5)),
+          };
+      const clamped = clampRectToBounds(raw, size);
+      const nextAreas = [...state.areas, clamped];
+      const nextIdx = nextAreas.length - 1;
+      const existing =
+        state.docStates[state.image.path] ?? createDefaultDocState();
+      return {
+        areas: nextAreas,
+        activeAreaIndex: nextIdx,
+        selection: clamped,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            ...existing,
+            areas: nextAreas,
+            activeAreaIndex: nextIdx,
+            dirty: true,
+          },
+        },
+      };
+    }),
+
+  selectCropArea: (index) =>
+    set((state) => {
+      if (index < 0 || index >= state.areas.length) return state;
+      const sel = state.areas[index];
+      const nextDocs = state.image
+        ? {
+            ...state.docStates,
+            [state.image.path]: {
+              ...(state.docStates[state.image.path] ?? createDefaultDocState()),
+              activeAreaIndex: index,
+            },
+          }
+        : state.docStates;
+      return {
+        activeAreaIndex: index,
+        selection: sel,
+        docStates: nextDocs,
+      };
+    }),
+
+  removeActiveCropArea: () =>
+    set((state) => {
+      if (state.areas.length === 0 || state.activeAreaIndex < 0) return state;
+      const nextAreas = state.areas.filter((_, i) => i !== state.activeAreaIndex);
+      const nextIdx =
+        nextAreas.length === 0
+          ? -1
+          : Math.min(state.activeAreaIndex, nextAreas.length - 1);
+      const nextSel = nextIdx >= 0 ? nextAreas[nextIdx] : null;
+      if (!state.image) {
+        return { areas: nextAreas, activeAreaIndex: nextIdx, selection: nextSel };
+      }
+      const existing =
+        state.docStates[state.image.path] ?? createDefaultDocState();
+      const hasTransforms =
+        existing.rotation !== 0 || existing.flipH || existing.flipV;
+      return {
+        areas: nextAreas,
+        activeAreaIndex: nextIdx,
+        selection: nextSel,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            ...existing,
+            areas: nextAreas,
+            activeAreaIndex: nextIdx,
+            dirty: nextAreas.length > 0 ? true : hasTransforms,
+          },
+        },
+      };
+    }),
+
   setKeepArea: (keepArea) => set({ keepArea }),
+
+  saveCurrentAreaToLibrary: (name) => {
+    const state = get();
+    if (!state.image || !state.selection) return null;
+    const oriented = getOrientedSize(
+      state.image.width,
+      state.image.height,
+      state.rotation
+    );
+    const trimmedName = name.trim() || `Área ${state.savedAreas.length + 1}`;
+    const entry: SavedArea = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: trimmedName,
+      x: state.selection.x,
+      y: state.selection.y,
+      width: state.selection.width,
+      height: state.selection.height,
+      sourceWidth: oriented.width,
+      sourceHeight: oriented.height,
+    };
+    const next = [...state.savedAreas, entry];
+    persistSavedAreas(next);
+    set({ savedAreas: next });
+    return entry;
+  },
+
+  renameSavedArea: (id, name) =>
+    set((state) => {
+      const trimmed = name.trim();
+      if (!trimmed) return state;
+      const next = state.savedAreas.map((a) =>
+        a.id === id ? { ...a, name: trimmed } : a
+      );
+      persistSavedAreas(next);
+      return { savedAreas: next };
+    }),
+
+  deleteSavedArea: (id) =>
+    set((state) => {
+      const next = state.savedAreas.filter((a) => a.id !== id);
+      persistSavedAreas(next);
+      return { savedAreas: next };
+    }),
+
+  setSavedAreasModalOpen: (savedAreasModalOpen) => set({ savedAreasModalOpen }),
+  setSizeMismatchPrompt: (sizeMismatchPrompt) => set({ sizeMismatchPrompt }),
+  setLastCropAction: (lastCropAction) => set({ lastCropAction }),
 
   setCursorPos: (cursorPos) => set({ cursorPos }),
 

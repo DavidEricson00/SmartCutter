@@ -7,6 +7,7 @@ interface MenuBarProps {
   onOpenImages: () => void;
   onOpenExportModal: () => void;
   onQuickExport: () => void;
+  onRepeatLastCrop: () => void;
   onSaveAreaJson: () => void;
   onLoadAreaJson: () => void;
 }
@@ -17,6 +18,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenImages,
   onOpenExportModal,
   onQuickExport,
+  onRepeatLastCrop,
   onSaveAreaJson,
   onLoadAreaJson,
 }) => {
@@ -32,6 +34,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   const setSelection = useEditorStore((s) => s.setSelection);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
+  const setSavedAreasModalOpen = useEditorStore((s) => s.setSavedAreasModalOpen);
   const rotateRight = useEditorStore((s) => s.rotateRight);
   const rotateLeft = useEditorStore((s) => s.rotateLeft);
   const flipHorizontal = useEditorStore((s) => s.flipHorizontal);
@@ -107,6 +110,15 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 <span>Exportação rápida</span>
                 <span className="menu-shortcut">Ctrl+Shift+E</span>
               </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(onRepeatLastCrop)}
+              >
+                <span>Repetir último corte</span>
+                <span className="menu-shortcut">Ctrl+R</span>
+              </button>
               <div className="menu-sep" />
               <button
                 type="button"
@@ -169,6 +181,14 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   </span>
                   <span>Manter área ao trocar imagem</span>
                 </span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(() => setSavedAreasModalOpen(true))}
+              >
+                <span>Áreas salvas...</span>
               </button>
             </div>
           )}

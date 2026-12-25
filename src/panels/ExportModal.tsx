@@ -22,6 +22,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
   const flipV = useEditorStore((s) => s.flipV);
+  const areas = useEditorStore((s) => s.areas);
   const selection = useEditorStore((s) => s.selection);
   const sprite = useEditorStore((s) => s.sprite);
   const spriteCount = useEditorStore((s) => s.spriteCount);
@@ -212,6 +213,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       : "Nenhum pixel visível";
     outputPreview = `${sanitizedBase}.png${trim.saveJson ? ` + ${sanitizedBase}_posicoes.json` : ""}`;
     canConfirm = Boolean(image && outputDir && !isExporting && trimPreviewBounds);
+  } else if (areas.length > 1) {
+    title = `Exportar ${areas.length} recortes PNG`;
+    summaryLine = `${areas.length} áreas numeradas na imagem atual`;
+    outputPreview = `${sanitizedBase}_001.png ... ${sanitizedBase}_${String(
+      areas.length
+    ).padStart(3, "0")}.png`;
+    canConfirm = Boolean(image && outputDir && !isExporting);
   } else {
     title = "Exportar Recorte PNG";
     summaryLine = selection

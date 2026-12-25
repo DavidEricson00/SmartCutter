@@ -3,7 +3,10 @@ pub mod formats;
 pub mod sprite;
 pub mod trim;
 
-use export::{BatchCropRecipe, BatchCropResult, CropRecipe, ExportResult, SavedAreaJson};
+use export::{
+    BatchCropRecipe, BatchCropResult, BatchItemsRecipe, CropRecipe, ExportResult, MultiCropRecipe,
+    MultiCropResult, SavedAreaJson,
+};
 use formats::ImageInfo;
 use sprite::{SpriteCountRequest, SpriteCountResult, SpriteExportResult, SpriteRecipe};
 use std::path::Path;
@@ -22,6 +25,16 @@ fn export_crop_png(recipe: CropRecipe) -> Result<ExportResult, String> {
 #[tauri::command]
 fn export_batch_crop_png(recipe: BatchCropRecipe) -> Result<BatchCropResult, String> {
     export::export_batch_crop_png(&recipe)
+}
+
+#[tauri::command]
+fn export_multi_crop_png(recipe: MultiCropRecipe) -> Result<MultiCropResult, String> {
+    export::export_multi_crop_png(&recipe)
+}
+
+#[tauri::command]
+fn export_batch_items_png(recipe: BatchItemsRecipe) -> Result<BatchCropResult, String> {
+    export::export_batch_items_png(&recipe)
 }
 
 #[tauri::command]
@@ -82,6 +95,8 @@ pub fn run() {
             inspect_image,
             export_crop_png,
             export_batch_crop_png,
+            export_multi_crop_png,
+            export_batch_items_png,
             save_area_json,
             load_area_json,
             sanitize_name,
