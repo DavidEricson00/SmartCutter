@@ -91,21 +91,7 @@ No Linux, o Tauri usa o WebKitGTK. Testar o desempenho do Canvas com imagens gra
 | Espaço enquanto desenha | Reposiciona a área sem soltar o mouse |
 | Setas / Shift + setas | Move 1 px / 10 px |
 
-Somar e subtrair seleção vale quando Shift ou Alt já estão pressionados **antes** de começar a arrastar fora das alças, com uma seleção existente. Sobre uma alça, as teclas controlam proporção e centro. Fora de um desenho em andamento, Espaço move a imagem.
-
-#### Mover e redimensionar a seleção
-| Ação | Resultado |
-|---|---|
-| Arrastar por dentro | Move a área |
-| Arrastar um canto ou uma borda | Redimensiona |
-| Shift + arrastar um canto | Altura e largura crescem juntas, mantendo a proporção |
-| Alt ou Ctrl + arrastar | Redimensiona a partir do centro |
-| Shift + Alt/Ctrl + arrastar um canto | Mantém a proporção a partir do centro |
-| Setas | Move 1 px |
-| Shift + setas | Move 10 px |
-| Espaço durante o desenho | Reposiciona a área sem soltar o mouse |
-
-Shift e Alt **pressionados antes de iniciar uma nova seleção** somam ou subtraem. Durante o desenho ou ao puxar um canto, Shift controla a proporção e Alt ou Ctrl controlam o redimensionamento a partir do centro (sem configuração, garantindo compatibilidade no Linux caso o ambiente use Alt + arrastar para mover janelas).
+Shift e Alt **pressionados antes de iniciar uma nova seleção** fora das alças somam ou subtraem com uma seleção existente. Sobre uma alça ou durante o desenho, Shift controla a proporção e Alt ou Ctrl controlam o redimensionamento a partir do centro (sem configuração, evitando conflito com Alt + arrastar no Linux). Fora de um desenho em andamento, Espaço move a imagem.
 
 ### 4.3 Ações
 - **Cortar e exportar:** salva a área selecionada.
@@ -119,7 +105,6 @@ Um corte circular gera um arquivo retangular com os cantos transparentes.
 Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e corta nesse limite.
 - Limiar de opacidade (padrão: qualquer pixel com alfa acima de 0).
 - Margem opcional.
-- **Caixa comum:** em um lote de camadas, usa um único limite que cobre todas, para continuarem alinhadas.
 - Opção de salvar um JSON com a posição original de cada corte.
 
 ### 4.5 Áreas salvas
@@ -253,7 +238,6 @@ São 5 passos. Só avance quando todas as verificações passarem, e faça um co
 
 ## 10. Decisões em aberto
 - Ímã nas bordas (seleção gruda nos pixels visíveis ou na grade): entra ou não?
-- Exportar direto na pasta (assumido) ou sempre confirmar?
 - Idioma da interface: só português ou também inglês?
 - Projeto de código aberto?
 - Salvar o trabalho em andamento em um arquivo de projeto?

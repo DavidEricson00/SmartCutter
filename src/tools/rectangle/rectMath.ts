@@ -220,6 +220,28 @@ export function clampRectToBounds(rect: Rect, bounds: Size): Rect {
 }
 
 /**
+ * Scales a saved rectangle proportionally from `sourceSize` to `targetSize`,
+ * clamped cleanly to target image pixel bounds.
+ */
+export function scaleRectToSize(
+  rect: Rect,
+  sourceSize: Size,
+  targetSize: Size
+): Rect {
+  const sx = sourceSize.width > 0 ? targetSize.width / sourceSize.width : 1;
+  const sy = sourceSize.height > 0 ? targetSize.height / sourceSize.height : 1;
+  return clampRectToBounds(
+    {
+      x: Math.round(rect.x * sx),
+      y: Math.round(rect.y * sy),
+      width: Math.max(1, Math.round(rect.width * sx)),
+      height: Math.max(1, Math.round(rect.height * sy)),
+    },
+    targetSize
+  );
+}
+
+/**
  * Computes a newly drawn rectangle from `anchor` to `current`.
  * - shift: perfect square
  * - center (Alt or Ctrl): anchor is the center

@@ -6,6 +6,7 @@ import {
   Line,
   Rect as KonvaRect,
   Stage,
+  Text as KonvaText,
 } from "react-konva";
 import type Konva from "konva";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -125,6 +126,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const zoom = useEditorStore((s) => s.zoom);
   const stagePos = useEditorStore((s) => s.stagePos);
   const viewportSize = useEditorStore((s) => s.viewportSize);
+  const areas = useEditorStore((s) => s.areas);
+  const activeAreaIndex = useEditorStore((s) => s.activeAreaIndex);
   const selection = useEditorStore((s) => s.selection);
   const sprite = useEditorStore((s) => s.sprite);
   const trimPreviewBounds = useEditorStore((s) => s.trimPreviewBounds);
@@ -132,6 +135,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const setViewportSize = useEditorStore((s) => s.setViewportSize);
   const setZoomAndPos = useEditorStore((s) => s.setZoomAndPos);
   const setSelection = useEditorStore((s) => s.setSelection);
+  const selectCropArea = useEditorStore((s) => s.selectCropArea);
+  const removeActiveCropArea = useEditorStore((s) => s.removeActiveCropArea);
   const setCursorPos = useEditorStore((s) => s.setCursorPos);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
@@ -332,6 +337,12 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         return;
       }
 
+      if (e.key === "Delete" && useEditorStore.getState().areas.length > 0) {
+        e.preventDefault();
+        removeActiveCropArea();
+        return;
+      }
+
       if (
         e.key === "ArrowLeft" ||
         e.key === "ArrowRight" ||
@@ -434,6 +445,23 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         }
       }
 
+      // Check inactive numbered areas (click to select & move)
+      if (areas.length > 1) {
+        for (let i = areas.length - 1; i >= 0; i--) {
+          if (i === activeAreaIndex) continue;
+          if (isPointInsideRect(imgPt, areas[i])) {
+            selectCropArea(i);
+            interactionRef.current = {
+              type: "move",
+              startRect: { ...areas[i] },
+              startImgPoint: imgPt,
+            };
+            setCursorStyle("move");
+            return;
+          }
+        }
+      }
+
       const clampedAnchor: Point = {
         x: clamp(imgPt.x, 0, orientedSize.width),
         y: clamp(imgPt.y, 0, orientedSize.height),
@@ -450,7 +478,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         height: 1,
       });
     },
-    [activeTool, orientedSize, selection, setSelection]
+    [activeAreaIndex, activeTool, areas, orientedSize, selectCropArea, selection, setSelection]
   );
 
   const handleMouseMove = useCallback(
@@ -655,44 +683,88 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           <Layer listening={false}>
             {(activeTool === "rectangle" || activeTool === "hand") && selection && (
               <>
-                <KonvaRect
-                  x={0}
-                  y={0}
-                  width={orientedSize.width}
-                  height={selection.y}
-                  fill="rgba(0, 0, 0, 0.55)"
-                  perfectDrawEnabled={false}
-                />
-                <KonvaRect
-                  x={0}
-                  y={selection.y + selection.height}
-                  width={orientedSize.width}
-                  height={Math.max(
-                    0,
-                    orientedSize.height - (selection.y + selection.height)
-                  )}
-                  fill="rgba(0, 0, 0, 0.55)"
-                  perfectDrawEnabled={false}
-                />
-                <KonvaRect
-                  x={0}
-                  y={selection.y}
-                  width={selection.x}
-                  height={selection.height}
-                  fill="rgba(0, 0, 0, 0.55)"
-                  perfectDrawEnabled={false}
-                />
-                <KonvaRect
-                  x={selection.x + selection.width}
-                  y={selection.y}
-                  width={Math.max(
-                    0,
-                    orientedSize.width - (selection.x + selection.width)
-                  )}
-                  height={selection.height}
-                  fill="rgba(0, 0, 0, 0.55)"
-                  perfectDrawEnabled={false}
-                />
+                {areas.length <= 1 && (
+                  <>
+                    <KonvaRect
+                      x={0}
+                      y={0}
+                      width={orientedSize.width}
+                      height={selection.y}
+                      fill="rgba(0, 0, 0, 0.55)"
+                      perfectDrawEnabled={false}
+                    />
+                    <KonvaRect
+                      x={0}
+                      y={selection.y + selection.height}
+                      width={orientedSize.width}
+                      height={Math.max(
+                        0,
+                        orientedSize.height - (selection.y + selection.height)
+                      )}
+                      fill="rgba(0, 0, 0, 0.55)"
+                      perfectDrawEnabled={false}
+                    />
+                    <KonvaRect
+                      x={0}
+                      y={selection.y}
+                      width={selection.x}
+                      height={selection.height}
+                      fill="rgba(0, 0, 0, 0.55)"
+                      perfectDrawEnabled={false}
+                    />
+                    <KonvaRect
+                      x={selection.x + selection.width}
+                      y={selection.y}
+                      width={Math.max(
+                        0,
+                        orientedSize.width - (selection.x + selection.width)
+                      )}
+                      height={selection.height}
+                      fill="rgba(0, 0, 0, 0.55)"
+                      perfectDrawEnabled={false}
+                    />
+                  </>
+                )}
+
+                {/* Inactive numbered areas when multiple areas exist */}
+                {areas.length > 1 &&
+                  areas.map((area, idx) => {
+                    if (idx === activeAreaIndex) return null;
+                    const badgeSize = 18 / zoom;
+                    return (
+                      <Group key={`inactive-area-${idx}`}>
+                        <KonvaRect
+                          x={area.x}
+                          y={area.y}
+                          width={area.width}
+                          height={area.height}
+                          fill="rgba(20, 115, 230, 0.1)"
+                          stroke="#94a3b8"
+                          strokeWidth={1.2 / zoom}
+                          dash={[5 / zoom, 5 / zoom]}
+                          perfectDrawEnabled={false}
+                        />
+                        <KonvaRect
+                          x={area.x}
+                          y={area.y}
+                          width={badgeSize}
+                          height={badgeSize}
+                          fill="#383838"
+                          perfectDrawEnabled={false}
+                        />
+                        <KonvaText
+                          x={area.x}
+                          y={area.y + 3 / zoom}
+                          width={badgeSize}
+                          align="center"
+                          text={String(idx + 1)}
+                          fontSize={11 / zoom}
+                          fill="#e8e8e8"
+                          perfectDrawEnabled={false}
+                        />
+                      </Group>
+                    );
+                  })}
 
                 <KonvaRect
                   x={selection.x}
@@ -717,6 +789,30 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   dash={[6 / zoom, 6 / zoom]}
                   perfectDrawEnabled={false}
                 />
+
+                {areas.length > 1 && (
+                  <Group>
+                    <KonvaRect
+                      x={selection.x}
+                      y={selection.y}
+                      width={18 / zoom}
+                      height={18 / zoom}
+                      fill="#1473e6"
+                      perfectDrawEnabled={false}
+                    />
+                    <KonvaText
+                      x={selection.x}
+                      y={selection.y + 3 / zoom}
+                      width={18 / zoom}
+                      align="center"
+                      text={String(activeAreaIndex + 1)}
+                      fontSize={11 / zoom}
+                      fontStyle="bold"
+                      fill="#ffffff"
+                      perfectDrawEnabled={false}
+                    />
+                  </Group>
+                )}
 
                 {HANDLE_IDS.map((id) => {
                   const pt = getHandleCenter(selection, id);

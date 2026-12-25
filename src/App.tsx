@@ -8,6 +8,8 @@ import { ImageCanvas } from "./canvas/ImageCanvas";
 import { ConfirmCloseModal } from "./panels/ConfirmCloseModal";
 import { ExportModal } from "./panels/ExportModal";
 import { MenuBar } from "./panels/MenuBar";
+import { SavedAreasModal } from "./panels/SavedAreasModal";
+import { SizeMismatchModal } from "./panels/SizeMismatchModal";
 import { StatusBar } from "./panels/StatusBar";
 import { ThumbnailStrip } from "./panels/ThumbnailStrip";
 import { ToolOptionsBar } from "./panels/ToolOptionsBar";
@@ -16,11 +18,12 @@ import {
   doesRectFitSize,
   ExportResult,
   ImageInfo,
+  SavedArea,
   SpriteCellCount,
   TrimBounds,
   useEditorStore,
 } from "./store/useEditorStore";
-import { getOrientedSize } from "./tools/rectangle/rectMath";
+import { getOrientedSize, Rect, scaleRectToSize } from "./tools/rectangle/rectMath";
 import "./App.css";
 
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"];
@@ -52,6 +55,11 @@ interface BatchCropSkipped {
 interface BatchCropResult {
   exportedFiles: string[];
   skipped: BatchCropSkipped[];
+}
+
+interface MultiCropResult {
+  exportedFiles: string[];
+  skipped: string[];
 }
 
 interface SavedAreaJson {
@@ -89,8 +97,11 @@ function App() {
   const markExported = useEditorStore((s) => s.markExported);
   const setOutputDir = useEditorStore((s) => s.setOutputDir);
   const setSelection = useEditorStore((s) => s.setSelection);
+  const setAreas = useEditorStore((s) => s.setAreas);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
+  const setSizeMismatchPrompt = useEditorStore((s) => s.setSizeMismatchPrompt);
+  const setLastCropAction = useEditorStore((s) => s.setLastCropAction);
   const setSpriteCount = useEditorStore((s) => s.setSpriteCount);
   const setSpriteCountLoading = useEditorStore((s) => s.setSpriteCountLoading);
   const setTrimPreviewBounds = useEditorStore((s) => s.setTrimPreviewBounds);
@@ -500,6 +511,7 @@ function App() {
           const folderName =
             res.outputSubfolder.split(/[/\\]/).pop() ?? res.outputSubfolder;
           markExported([state.image.path]);
+          setLastCropAction({ kind: "sprite", settings: { ...state.sprite } });
           closeExportModal();
           setToast({
             kind: "success",
@@ -532,6 +544,7 @@ function App() {
             },
           });
           markExported([state.image.path]);
+          setLastCropAction({ kind: "trim", settings: { ...state.trim } });
           closeExportModal();
           setToast({
             kind: "success",
@@ -548,7 +561,47 @@ function App() {
           return;
         }
 
-        // Rectangle crop
+        // Multi-area crop (2+ numbered areas)
+        if (state.image && state.areas.length > 1) {
+          const res = await invoke<MultiCropResult>("export_multi_crop_png", {
+            recipe: {
+              sourcePath: state.image.path,
+              outputDir: state.outputDir,
+              outputName: state.outputName.trim() || state.image.stem,
+              rotation: state.rotation,
+              flipH: state.flipH,
+              flipV: state.flipV,
+              areas: state.areas,
+            },
+          });
+          markExported([state.image.path]);
+          setLastCropAction({
+            kind: "rect",
+            areas: state.areas.map((a) => ({ ...a })),
+          });
+          closeExportModal();
+          if (res.skipped.length > 0) {
+            setToast({
+              kind: "warning",
+              title: `${res.exportedFiles.length} recortes exportados, ${res.skipped.length} ignorados`,
+              detail: res.skipped.join("; "),
+            });
+          } else {
+            setToast({
+              kind: "success",
+              title: `${res.exportedFiles.length} recortes exportados`,
+              detail: "PNG sem perda",
+            });
+          }
+          if (state.closeQueue?.awaitingExport) {
+            if (completeExportForCloseQueue() === "close-app") {
+              await destroyWindowNow();
+            }
+          }
+          return;
+        }
+
+        // Single rectangle crop
         if (!state.image || !state.selection) {
           setToast({
             kind: "warning",
@@ -584,6 +637,10 @@ function App() {
           },
         });
         markExported([state.image.path]);
+        setLastCropAction({
+          kind: "rect",
+          areas: [{ ...state.selection }],
+        });
         closeExportModal();
         setToast({
           kind: "success",
@@ -612,9 +669,220 @@ function App() {
       markExported,
       openExportModal,
       setExporting,
+      setLastCropAction,
       setToast,
     ]
   );
+
+  const exportBatchItems = useCallback(
+    async (items: Array<{ sourcePath: string; rect: Rect }>) => {
+      const state = useEditorStore.getState();
+      if (!state.outputDir) {
+        setToast({
+          kind: "warning",
+          title: "Escolha uma pasta de destino antes de exportar",
+        });
+        openExportModal("active");
+        return;
+      }
+      try {
+        setExporting(true);
+        const res = await invoke<BatchCropResult>("export_batch_items_png", {
+          recipe: {
+            outputDir: state.outputDir,
+            rotation: 0,
+            flipH: false,
+            flipV: false,
+            items: items.map((it) => ({
+              sourcePath: it.sourcePath,
+              x: it.rect.x,
+              y: it.rect.y,
+              width: it.rect.width,
+              height: it.rect.height,
+            })),
+          },
+        });
+        const skippedPaths = new Set(res.skipped.map((s) => s.sourcePath));
+        markExported(
+          items.map((i) => i.sourcePath).filter((p) => !skippedPaths.has(p))
+        );
+        if (res.skipped.length > 0) {
+          setToast({
+            kind: "warning",
+            title: `${res.exportedFiles.length} exportada(s), ${res.skipped.length} ignorada(s)`,
+            detail: res.skipped.map((s) => `${s.fileName}: ${s.reason}`).join("; "),
+          });
+        } else {
+          setToast({
+            kind: "success",
+            title: `${res.exportedFiles.length} imagens exportadas`,
+            detail: "Área salva aplicada em todas",
+          });
+        }
+      } catch (err) {
+        setToast({
+          kind: "error",
+          title: "Erro ao exportar lote",
+          detail: String(err),
+        });
+      } finally {
+        setExporting(false);
+      }
+    },
+    [markExported, openExportModal, setExporting, setToast]
+  );
+
+  const handleApplySavedArea = useCallback(
+    (area: SavedArea) => {
+      const state = useEditorStore.getState();
+      if (!state.image) return;
+      const oriented = getOrientedSize(
+        state.image.width,
+        state.image.height,
+        state.rotation
+      );
+      setActiveTool("rectangle");
+      if (
+        oriented.width === area.sourceWidth &&
+        oriented.height === area.sourceHeight
+      ) {
+        setAreas([{ x: area.x, y: area.y, width: area.width, height: area.height }], 0);
+        return;
+      }
+      setSizeMismatchPrompt({
+        area,
+        mode: "single",
+        targetPaths: [state.image.path],
+        resolvedItems: [],
+      });
+    },
+    [setActiveTool, setAreas, setSizeMismatchPrompt]
+  );
+
+  const handleApplySavedAreaToAll = useCallback(
+    (area: SavedArea) => {
+      const state = useEditorStore.getState();
+      if (state.images.length === 0) return;
+
+      const resolved: Array<{ sourcePath: string; rect: Rect }> = [];
+      const mismatchedPaths: string[] = [];
+
+      for (const img of state.images) {
+        if (img.width === area.sourceWidth && img.height === area.sourceHeight) {
+          resolved.push({
+            sourcePath: img.path,
+            rect: { x: area.x, y: area.y, width: area.width, height: area.height },
+          });
+        } else {
+          mismatchedPaths.push(img.path);
+        }
+      }
+
+      if (mismatchedPaths.length === 0) {
+        void exportBatchItems(resolved);
+        return;
+      }
+
+      setSizeMismatchPrompt({
+        area,
+        mode: "batch",
+        targetPaths: mismatchedPaths,
+        resolvedItems: resolved,
+      });
+    },
+    [exportBatchItems, setSizeMismatchPrompt]
+  );
+
+  const handleResolveSizeMismatch = useCallback(
+    (choice: "keep" | "scale", applyToAll: boolean) => {
+      const state = useEditorStore.getState();
+      const prompt = state.sizeMismatchPrompt;
+      if (!prompt || prompt.targetPaths.length === 0) return;
+
+      const computeRectForPath = (path: string, rot: 0 | 90 | 180 | 270): Rect => {
+        const img = state.images.find((i) => i.path === path);
+        const baseRect: Rect = {
+          x: prompt.area.x,
+          y: prompt.area.y,
+          width: prompt.area.width,
+          height: prompt.area.height,
+        };
+        if (!img || choice === "keep") return baseRect;
+        const targetSize = getOrientedSize(img.width, img.height, rot);
+        return scaleRectToSize(
+          baseRect,
+          { width: prompt.area.sourceWidth, height: prompt.area.sourceHeight },
+          targetSize
+        );
+      };
+
+      if (prompt.mode === "single") {
+        const rect = computeRectForPath(prompt.targetPaths[0], state.rotation);
+        setAreas([rect], 0);
+        setSizeMismatchPrompt(null);
+        return;
+      }
+
+      const pathsToResolve = applyToAll
+        ? prompt.targetPaths
+        : [prompt.targetPaths[0]];
+      const remaining = applyToAll ? [] : prompt.targetPaths.slice(1);
+      const nextResolved = [
+        ...prompt.resolvedItems,
+        ...pathsToResolve.map((p) => ({
+          sourcePath: p,
+          rect: computeRectForPath(p, 0),
+        })),
+      ];
+
+      if (remaining.length === 0) {
+        setSizeMismatchPrompt(null);
+        void exportBatchItems(nextResolved);
+      } else {
+        setSizeMismatchPrompt({
+          ...prompt,
+          targetPaths: remaining,
+          resolvedItems: nextResolved,
+        });
+      }
+    },
+    [exportBatchItems, setAreas, setSizeMismatchPrompt]
+  );
+
+  const handleRepeatLastCrop = useCallback(async () => {
+    const state = useEditorStore.getState();
+    if (!state.lastCropAction) {
+      setToast({
+        kind: "warning",
+        title: "Nenhum corte anterior para repetir",
+      });
+      return;
+    }
+    if (!state.image) {
+      setToast({
+        kind: "warning",
+        title: "Abra uma imagem primeiro",
+      });
+      return;
+    }
+
+    const action = state.lastCropAction;
+    if (action.kind === "rect") {
+      setActiveTool("rectangle");
+      setAreas(
+        action.areas.map((a) => ({ ...a })),
+        0
+      );
+    } else if (action.kind === "sprite") {
+      setActiveTool("sprite");
+      useEditorStore.getState().updateSprite(action.settings);
+    } else if (action.kind === "trim") {
+      setActiveTool("trim");
+      useEditorStore.getState().updateTrim(action.settings);
+    }
+
+    await executeExport("active");
+  }, [executeExport, setActiveTool, setAreas, setToast]);
 
   // Confirm before closing window if there are unexported changes
   useEffect(() => {
@@ -698,9 +966,16 @@ function App() {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
-      // Block browser reload shortcuts; allow DevTools shortcut only in dev
-      if (e.key === "F5" || (mod && key === "r")) {
+      // Block F5 reload; Ctrl+R repeats last crop; DevTools shortcut only in dev
+      if (e.key === "F5") {
         e.preventDefault();
+        return;
+      }
+      if (mod && key === "r") {
+        e.preventDefault();
+        if (!e.shiftKey) {
+          void handleRepeatLastCrop();
+        }
         return;
       }
       if (!import.meta.env.DEV && (e.key === "F12" || (mod && e.shiftKey && key === "i"))) {
@@ -733,7 +1008,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [executeExport, handleOpenImagesDialog, openExportModal]);
+  }, [executeExport, handleOpenImagesDialog, handleRepeatLastCrop, openExportModal]);
 
   return (
     <div className="app-shell">
@@ -741,6 +1016,7 @@ function App() {
         onOpenImages={handleOpenImagesDialog}
         onOpenExportModal={() => openExportModal("active")}
         onQuickExport={() => void executeExport("active")}
+        onRepeatLastCrop={() => void handleRepeatLastCrop()}
         onSaveAreaJson={handleSaveAreaJson}
         onLoadAreaJson={handleLoadAreaJson}
       />
@@ -769,6 +1045,15 @@ function App() {
         onDiscardCurrent={handleDiscardCurrentInQueue}
         onDiscardAll={handleDiscardAllInQueue}
       />
+
+      <SavedAreasModal
+        onApplySavedArea={handleApplySavedArea}
+        onApplySavedAreaToAll={handleApplySavedAreaToAll}
+        onSaveAreaJson={handleSaveAreaJson}
+        onLoadAreaJson={handleLoadAreaJson}
+      />
+
+      <SizeMismatchModal onResolve={handleResolveSizeMismatch} />
 
       {toast && (
         <div className={`toast is-${toast.kind}`} role="status">
