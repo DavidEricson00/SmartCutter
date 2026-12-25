@@ -14,6 +14,10 @@ import {
   Rotation,
   Size,
 } from "../tools/rectangle/rectMath";
+import {
+  DEFAULT_SPRITE_SETTINGS,
+  SpriteSettings,
+} from "../tools/sprite/spriteMath";
 
 export interface ImageInfo {
   path: string;
@@ -31,7 +35,29 @@ export interface ExportResult {
   height: number;
 }
 
-export type ActiveTool = "rectangle" | "hand";
+export interface TrimBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  imageWidth: number;
+  imageHeight: number;
+}
+
+export interface TrimSettings {
+  alphaThreshold: number;
+  margin: number;
+  saveJson: boolean;
+  commonBoxFiles: string[];
+}
+
+export interface ExportFeedback {
+  title: string;
+  detail: string;
+  path: string;
+}
+
+export type ActiveTool = "rectangle" | "hand" | "sprite" | "trim";
 
 const STORAGE_OUTPUT_DIR_KEY = "smart-cutter.outputDir";
 
@@ -64,8 +90,12 @@ interface EditorState {
   cursorPos: Point | null;
   outputDir: string;
   outputName: string;
+  sprite: SpriteSettings;
+  trim: TrimSettings;
+  trimPreviewBounds: TrimBounds | null;
+  trimPreviewLoading: boolean;
   isExporting: boolean;
-  lastExport: ExportResult | null;
+  lastFeedback: ExportFeedback | null;
   error: string | null;
 
   setImage: (info: ImageInfo) => void;
@@ -85,8 +115,12 @@ interface EditorState {
   setCursorPos: (pos: Point | null) => void;
   setOutputDir: (dir: string) => void;
   setOutputName: (name: string) => void;
+  updateSprite: (patch: Partial<SpriteSettings>) => void;
+  updateTrim: (patch: Partial<TrimSettings>) => void;
+  setTrimPreviewBounds: (bounds: TrimBounds | null) => void;
+  setTrimPreviewLoading: (loading: boolean) => void;
   setExporting: (exporting: boolean) => void;
-  setLastExport: (res: ExportResult | null) => void;
+  setLastFeedback: (feedback: ExportFeedback | null) => void;
   setError: (err: string | null) => void;
 }
 
@@ -103,8 +137,17 @@ export const useEditorStore = create<EditorState>((set) => ({
   cursorPos: null,
   outputDir: loadStoredString(STORAGE_OUTPUT_DIR_KEY),
   outputName: "",
+  sprite: { ...DEFAULT_SPRITE_SETTINGS },
+  trim: {
+    alphaThreshold: 0,
+    margin: 0,
+    saveJson: false,
+    commonBoxFiles: [],
+  },
+  trimPreviewBounds: null,
+  trimPreviewLoading: false,
   isExporting: false,
-  lastExport: null,
+  lastFeedback: null,
   error: null,
 
   setImage: (info) =>
@@ -121,8 +164,9 @@ export const useEditorStore = create<EditorState>((set) => ({
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
         selection: null,
+        trimPreviewBounds: null,
         outputName: info.stem,
-        lastExport: null,
+        lastFeedback: null,
         error: null,
       };
     }),
@@ -134,8 +178,9 @@ export const useEditorStore = create<EditorState>((set) => ({
       flipH: false,
       flipV: false,
       selection: null,
+      trimPreviewBounds: null,
       cursorPos: null,
-      lastExport: null,
+      lastFeedback: null,
       error: null,
     }),
 
@@ -161,7 +206,6 @@ export const useEditorStore = create<EditorState>((set) => ({
       const fitted = computeFitView(nextSize, state.viewportSize);
       return {
         rotation: nextRot,
-        // R90 ∘ Fv^v ∘ Fh^h = Fv^h ∘ Fh^v ∘ R90
         flipH: state.flipV,
         flipV: state.flipH,
         selection: nextSel,
@@ -190,7 +234,6 @@ export const useEditorStore = create<EditorState>((set) => ({
       const fitted = computeFitView(nextSize, state.viewportSize);
       return {
         rotation: nextRot,
-        // R270 ∘ Fv^v ∘ Fh^h = Fv^h ∘ Fh^v ∘ R270
         flipH: state.flipV,
         flipV: state.flipH,
         selection: nextSel,
@@ -296,7 +339,20 @@ export const useEditorStore = create<EditorState>((set) => ({
 
   setOutputName: (outputName) => set({ outputName }),
 
+  updateSprite: (patch) =>
+    set((state) => ({
+      sprite: { ...state.sprite, ...patch },
+    })),
+
+  updateTrim: (patch) =>
+    set((state) => ({
+      trim: { ...state.trim, ...patch },
+    })),
+
+  setTrimPreviewBounds: (trimPreviewBounds) => set({ trimPreviewBounds }),
+  setTrimPreviewLoading: (trimPreviewLoading) => set({ trimPreviewLoading }),
+
   setExporting: (isExporting) => set({ isExporting }),
-  setLastExport: (lastExport) => set({ lastExport }),
+  setLastFeedback: (lastFeedback) => set({ lastFeedback }),
   setError: (error) => set({ error }),
 }));
