@@ -1,0 +1,113 @@
+use std::path::{Path, PathBuf};
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
+/// Sanitizes a filename stem:
+/// - Strips diacritics/accents (NFD decomposition + drop combining marks)
+/// - Replaces whitespace with `_`
+/// - Removes characters outside `[A-Za-z0-9_-]`
+/// - Collapses repeated `_` and trims leading/trailing `_` or `-`
+/// - Falls back to `"corte"` if the result would be empty
+pub fn sanitize_filename(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut last_was_underscore = false;
+
+    for ch in input.nfd() {
+        if is_combining_mark(ch) {
+            continue;
+        }
+        if ch.is_ascii_alphanumeric() || ch == '-' {
+            out.push(ch);
+            last_was_underscore = false;
+        } else if ch.is_whitespace() || ch == '_' {
+            if !last_was_underscore && !out.is_empty() {
+                out.push('_');
+                last_was_underscore = true;
+            }
+        }
+        // Any other invalid/special character is dropped.
+    }
+
+    let trimmed = out.trim_matches(|c| c == '_' || c == '-');
+    if trimmed.is_empty() {
+        "corte".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Resolves an output path inside `output_dir` that never overwrites an existing file
+/// and never equals `source_path`.
+pub fn resolve_unique_path(
+    output_dir: &Path,
+    base_name: &str,
+    ext: &str,
+    source_path: Option<&Path>,
+) -> PathBuf {
+    let stem = sanitize_filename(base_name);
+    let ext_clean = ext.trim_start_matches('.');
+    let canonical_source = source_path.and_then(|p| p.canonicalize().ok());
+
+    let is_taken = |candidate: &Path| -> bool {
+        if candidate.exists() {
+            return true;
+        }
+        if let Some(ref src) = canonical_source {
+            if let Ok(cand_canon) = candidate.canonicalize() {
+                if &cand_canon == src {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    let first = output_dir.join(format!("{stem}.{ext_clean}"));
+    if !is_taken(&first) {
+        return first;
+    }
+
+    let mut index: u32 = 1;
+    loop {
+        let candidate = output_dir.join(format!("{stem}_{index:03}.{ext_clean}"));
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn sanitizes_accents_spaces_and_invalid_chars() {
+        assert_eq!(
+            sanitize_filename("Foto Café (Férias) 2026!"),
+            "Foto_Cafe_Ferias_2026"
+        );
+        assert_eq!(sanitize_filename("ação coração: teste/1*2?"), "acao_coracao_teste12");
+        assert_eq!(sanitize_filename("   múltiplos   espaços   "), "multiplos_espacos");
+        assert_eq!(sanitize_filename("sprite-heroi_01"), "sprite-heroi_01");
+        assert_eq!(sanitize_filename("!!!@@@###"), "corte");
+        assert_eq!(sanitize_filename(""), "corte");
+    }
+
+    #[test]
+    fn never_overwrites_existing_files() {
+        let dir = tempdir().unwrap();
+        let p1 = resolve_unique_path(dir.path(), "Café Imagem", "png", None);
+        assert_eq!(p1.file_name().unwrap(), "Cafe_Imagem.png");
+        fs::write(&p1, b"first").unwrap();
+
+        let p2 = resolve_unique_path(dir.path(), "Café Imagem", "png", None);
+        assert_eq!(p2.file_name().unwrap(), "Cafe_Imagem_001.png");
+        fs::write(&p2, b"second").unwrap();
+
+        let p3 = resolve_unique_path(dir.path(), "Café Imagem", "png", None);
+        assert_eq!(p3.file_name().unwrap(), "Cafe_Imagem_002.png");
+    }
+}
