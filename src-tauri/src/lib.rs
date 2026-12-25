@@ -3,11 +3,11 @@ pub mod formats;
 pub mod sprite;
 pub mod trim;
 
-use export::{CropRecipe, ExportResult};
+use export::{BatchCropRecipe, BatchCropResult, CropRecipe, ExportResult, SavedAreaJson};
 use formats::ImageInfo;
-use sprite::{SpriteExportResult, SpriteRecipe};
+use sprite::{SpriteCountRequest, SpriteCountResult, SpriteExportResult, SpriteRecipe};
 use std::path::Path;
-use trim::{CommonBoxExportResult, CommonBoxRecipe, TrimBounds, TrimExportResult, TrimRecipe};
+use trim::{TrimBounds, TrimExportResult, TrimRecipe};
 
 #[tauri::command]
 fn inspect_image(path: String) -> Result<ImageInfo, String> {
@@ -20,8 +20,28 @@ fn export_crop_png(recipe: CropRecipe) -> Result<ExportResult, String> {
 }
 
 #[tauri::command]
+fn export_batch_crop_png(recipe: BatchCropRecipe) -> Result<BatchCropResult, String> {
+    export::export_batch_crop_png(&recipe)
+}
+
+#[tauri::command]
+fn save_area_json(path: String, area: SavedAreaJson) -> Result<(), String> {
+    export::save_area_json(Path::new(&path), &area)
+}
+
+#[tauri::command]
+fn load_area_json(path: String) -> Result<SavedAreaJson, String> {
+    export::load_area_json(Path::new(&path))
+}
+
+#[tauri::command]
 fn sanitize_name(name: String) -> String {
     export::naming::sanitize_filename(&name)
+}
+
+#[tauri::command]
+fn count_sprite_cells(request: SpriteCountRequest) -> Result<SpriteCountResult, String> {
+    sprite::count_sprite_cells(&request)
 }
 
 #[tauri::command]
@@ -53,11 +73,6 @@ fn export_trim_png(recipe: TrimRecipe) -> Result<TrimExportResult, String> {
     trim::export_trim_png(&recipe)
 }
 
-#[tauri::command]
-fn export_common_box(recipe: CommonBoxRecipe) -> Result<CommonBoxExportResult, String> {
-    trim::export_common_box(&recipe)
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -66,11 +81,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             inspect_image,
             export_crop_png,
+            export_batch_crop_png,
+            save_area_json,
+            load_area_json,
             sanitize_name,
+            count_sprite_cells,
             export_sprite_sheet,
             compute_trim_bounds,
-            export_trim_png,
-            export_common_box
+            export_trim_png
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

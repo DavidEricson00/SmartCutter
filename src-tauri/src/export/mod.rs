@@ -2,6 +2,7 @@ pub mod naming;
 
 use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -28,6 +29,160 @@ pub struct ExportResult {
     pub file_name: String,
     pub width: u32,
     pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAreaJson {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub source_width: u32,
+    pub source_height: u32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCropRecipe {
+    pub source_paths: Vec<String>,
+    pub output_dir: String,
+    #[serde(default)]
+    pub rotation: u16,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCropSkipped {
+    pub source_path: String,
+    pub file_name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchCropResult {
+    pub exported_files: Vec<String>,
+    pub skipped: Vec<BatchCropSkipped>,
+}
+
+pub fn save_area_json(path: &Path, area: &SavedAreaJson) -> Result<(), String> {
+    if area.width == 0 || area.height == 0 {
+        return Err("A área precisa ter largura e altura maiores que zero.".to_string());
+    }
+    let json = serde_json::to_string_pretty(area)
+        .map_err(|e| format!("Erro ao serializar área em JSON: {e}"))?;
+    fs::write(path, json).map_err(|e| format!("Erro ao salvar arquivo JSON: {e}"))
+}
+
+pub fn load_area_json(path: &Path) -> Result<SavedAreaJson, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("Erro ao ler arquivo JSON: {e}"))?;
+    let area: SavedAreaJson = serde_json::from_str(&raw)
+        .map_err(|e| format!("JSON de área inválido: {e}"))?;
+    if area.width == 0 || area.height == 0 {
+        return Err("A área carregada tem largura ou altura zero.".to_string());
+    }
+    Ok(area)
+}
+
+pub fn export_batch_crop_png(recipe: &BatchCropRecipe) -> Result<BatchCropResult, String> {
+    if recipe.source_paths.is_empty() {
+        return Err("Nenhuma imagem informada para exportação em lote.".to_string());
+    }
+    if recipe.width == 0 || recipe.height == 0 {
+        return Err("A área de corte precisa ter largura e altura maiores que zero.".to_string());
+    }
+    let output_dir = Path::new(&recipe.output_dir);
+    if !output_dir.exists() || !output_dir.is_dir() {
+        return Err(format!(
+            "Pasta de destino inválida: {}",
+            output_dir.display()
+        ));
+    }
+
+    let mut exported_files = Vec::new();
+    let mut skipped = Vec::new();
+
+    for src in &recipe.source_paths {
+        let src_path = Path::new(src);
+        let file_name = src_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("imagem")
+            .to_string();
+
+        let opened = ImageReader::open(src_path)
+            .map_err(|e| format!("Erro ao abrir: {e}"))
+            .and_then(|r| {
+                r.with_guessed_format()
+                    .map_err(|e| format!("Erro ao detectar formato: {e}"))
+            })
+            .and_then(|r| r.decode().map_err(|e| format!("Erro ao decodificar: {e}")))
+            .and_then(|img| {
+                apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)
+            });
+
+        let oriented = match opened {
+            Ok(img) => img,
+            Err(reason) => {
+                skipped.push(BatchCropSkipped {
+                    source_path: src.clone(),
+                    file_name,
+                    reason,
+                });
+                continue;
+            }
+        };
+
+        let end_x = recipe.x.saturating_add(recipe.width);
+        let end_y = recipe.y.saturating_add(recipe.height);
+        if end_x > oriented.width() || end_y > oriented.height() {
+            skipped.push(BatchCropSkipped {
+                source_path: src.clone(),
+                file_name: file_name.clone(),
+                reason: format!(
+                    "Imagem {}×{} menor que a área ({}×{} em {}, {})",
+                    oriented.width(),
+                    oriented.height(),
+                    recipe.width,
+                    recipe.height,
+                    recipe.x,
+                    recipe.y
+                ),
+            });
+            continue;
+        }
+
+        let cropped = oriented.crop_imm(recipe.x, recipe.y, recipe.width, recipe.height);
+        let stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("corte");
+        let out_path = naming::resolve_unique_path(output_dir, stem, "png", Some(src_path));
+        if let Err(e) = cropped.save_with_format(&out_path, ImageFormat::Png) {
+            skipped.push(BatchCropSkipped {
+                source_path: src.clone(),
+                file_name,
+                reason: format!("Erro ao salvar PNG: {e}"),
+            });
+            continue;
+        }
+        exported_files.push(out_path.to_string_lossy().to_string());
+    }
+
+    Ok(BatchCropResult {
+        exported_files,
+        skipped,
+    })
 }
 
 pub fn apply_lossless_rotation(img: DynamicImage, rotation: u16) -> Result<DynamicImage, String> {
@@ -383,5 +538,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn saves_and_loads_area_json_roundtrip() {
+        let dir = tempdir().unwrap();
+        let json_path = dir.path().join("area_heroi.json");
+        let area = SavedAreaJson {
+            x: 120,
+            y: 80,
+            width: 256,
+            height: 128,
+            source_width: 1000,
+            source_height: 1000,
+        };
+        save_area_json(&json_path, &area).unwrap();
+        let loaded = load_area_json(&json_path).unwrap();
+        assert_eq!(loaded, area);
+    }
+
+    #[test]
+    fn batch_crop_exports_valid_images_and_skips_too_small_without_miscropping() {
+        let dir = tempdir().unwrap();
+        let big_path = dir.path().join("grande.png");
+        let small_path = dir.path().join("pequena.png");
+        let out_dir = dir.path().join("saida");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let big = make_pattern_image(40, 40);
+        let small = make_pattern_image(12, 12);
+        big.save(&big_path).unwrap();
+        small.save(&small_path).unwrap();
+
+        let recipe = BatchCropRecipe {
+            source_paths: vec![
+                big_path.to_string_lossy().to_string(),
+                small_path.to_string_lossy().to_string(),
+            ],
+            output_dir: out_dir.to_string_lossy().to_string(),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            x: 10,
+            y: 10,
+            width: 20,
+            height: 20,
+        };
+
+        let res = export_batch_crop_png(&recipe).unwrap();
+        assert_eq!(res.exported_files.len(), 1);
+        assert_eq!(res.skipped.len(), 1);
+        assert_eq!(res.skipped[0].file_name, "pequena.png");
+
+        let exported = image::open(&res.exported_files[0]).unwrap().to_rgba8();
+        assert_eq!(exported.dimensions(), (20, 20));
+        assert_eq!(exported.get_pixel(0, 0), big.get_pixel(10, 10));
     }
 }

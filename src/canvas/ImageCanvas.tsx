@@ -9,7 +9,7 @@ import {
 } from "react-konva";
 import type Konva from "konva";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEditorStore } from "../store/useEditorStore";
+import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import {
   clamp,
   computeDrawnRect,
@@ -699,7 +699,11 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   y={selection.y}
                   width={selection.width}
                   height={selection.height}
-                  stroke="#1473e6"
+                  stroke={
+                    doesRectFitSize(selection, orientedSize)
+                      ? "#1473e6"
+                      : "#f59e0b"
+                  }
                   strokeWidth={strokeWidth}
                   perfectDrawEnabled={false}
                 />

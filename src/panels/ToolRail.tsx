@@ -32,7 +32,7 @@ const TOOLS: ToolDefinition[] = [
     label: "Menor Área",
     shortcut: "T",
     tooltip:
-      "Menor Área e Caixa Comum (T) — Remove bordas transparentes automaticamente ou alinha várias camadas em lote",
+      "Menor Área (T) — Remove bordas transparentes automaticamente com limiar de opacidade e margem",
     icon: <Scan size={17} strokeWidth={1.75} />,
   },
   {

@@ -77,6 +77,94 @@ pub struct SpriteExportResult {
     pub cell_height: u32,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpriteCountRequest {
+    pub source_path: String,
+    pub rotation: u16,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
+    pub mode: SpriteGridMode,
+    pub cell_width: u32,
+    pub cell_height: u32,
+    pub columns: u32,
+    pub rows: u32,
+    #[serde(default)]
+    pub margin: u32,
+    #[serde(default)]
+    pub spacing: u32,
+    #[serde(default)]
+    pub offset_x: u32,
+    #[serde(default)]
+    pub offset_y: u32,
+    #[serde(default)]
+    pub skip_empty: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpriteCountResult {
+    pub total_cells: usize,
+    pub non_empty_cells: usize,
+    pub skipped_cells: usize,
+}
+
+pub fn count_sprite_cells(req: &SpriteCountRequest) -> Result<SpriteCountResult, String> {
+    let source_path = Path::new(&req.source_path);
+    if !source_path.exists() {
+        return Err(format!(
+            "Arquivo original não encontrado: {}",
+            source_path.display()
+        ));
+    }
+    let img: DynamicImage = ImageReader::open(source_path)
+        .map_err(|e| format!("Erro ao abrir imagem: {e}"))?
+        .with_guessed_format()
+        .map_err(|e| format!("Erro ao detectar formato: {e}"))?
+        .decode()
+        .map_err(|e| format!("Erro ao decodificar imagem: {e}"))?;
+
+    let oriented = apply_lossless_transform(img, req.rotation, req.flip_h, req.flip_v)?;
+    let layout = compute_sprite_grid(
+        oriented.width(),
+        oriented.height(),
+        req.mode,
+        req.cell_width,
+        req.cell_height,
+        req.columns,
+        req.rows,
+        req.margin,
+        req.spacing,
+        req.offset_x,
+        req.offset_y,
+    )?;
+
+    let total_cells = layout.cells.len();
+    if !req.skip_empty {
+        return Ok(SpriteCountResult {
+            total_cells,
+            non_empty_cells: total_cells,
+            skipped_cells: 0,
+        });
+    }
+
+    let rgba = oriented.to_rgba8();
+    let mut skipped_cells = 0usize;
+    for cell in &layout.cells {
+        if is_cell_empty(&rgba, cell) {
+            skipped_cells += 1;
+        }
+    }
+
+    Ok(SpriteCountResult {
+        total_cells,
+        non_empty_cells: total_cells - skipped_cells,
+        skipped_cells,
+    })
+}
+
 pub fn compute_sprite_grid(
     img_w: u32,
     img_h: u32,
@@ -397,6 +485,27 @@ mod tests {
         let first = export_sprite_sheet(&recipe).unwrap();
         assert_eq!(first.exported_count, 1);
         assert_eq!(first.skipped_count, 1);
+
+        let count = count_sprite_cells(&SpriteCountRequest {
+            source_path: recipe.source_path.clone(),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            mode: SpriteGridMode::Grid,
+            cell_width: 16,
+            cell_height: 16,
+            columns: 2,
+            rows: 1,
+            margin: 0,
+            spacing: 0,
+            offset_x: 0,
+            offset_y: 0,
+            skip_empty: true,
+        })
+        .unwrap();
+        assert_eq!(count.total_cells, 2);
+        assert_eq!(count.non_empty_cells, 1);
+        assert_eq!(count.skipped_cells, 1);
 
         let second = export_sprite_sheet(&recipe).unwrap();
         assert_eq!(second.exported_count, 1);

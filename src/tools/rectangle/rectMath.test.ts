@@ -15,7 +15,7 @@ import {
   rotateRect90CW,
   screenToImagePoint,
 } from "./rectMath";
-import { useEditorStore } from "../../store/useEditorStore";
+import { doesRectFitSize, useEditorStore } from "../../store/useEditorStore";
 
 const BOUNDS = { width: 1000, height: 800 };
 
@@ -225,6 +225,45 @@ describe("rectangle tool math", () => {
 
     useEditorStore.getState().zoomOut();
     expect(useEditorStore.getState().zoom).toBeLessThan(1);
+  });
+
+  it("preserves selection across images when keepArea is enabled and detects out-of-bounds", () => {
+    const store = useEditorStore.getState();
+    store.clearImage();
+    store.setViewportSize({ width: 800, height: 600 });
+    store.setKeepArea(true);
+    store.addImages([
+      {
+        path: "/tmp/img1.png",
+        fileName: "img1.png",
+        stem: "img1",
+        width: 500,
+        height: 500,
+        format: "PNG",
+      },
+      {
+        path: "/tmp/img2.png",
+        fileName: "img2.png",
+        stem: "img2",
+        width: 100,
+        height: 100,
+        format: "PNG",
+      },
+    ]);
+    store.setSelection({ x: 50, y: 50, width: 200, height: 200 });
+
+    useEditorStore.getState().selectImageIndex(1);
+    const s = useEditorStore.getState();
+    expect(s.image?.fileName).toBe("img2.png");
+    expect(s.selection).toEqual({ x: 50, y: 50, width: 200, height: 200 });
+    expect(doesRectFitSize(s.selection!, { width: 100, height: 100 })).toBe(false);
+    expect(doesRectFitSize(s.selection!, { width: 500, height: 500 })).toBe(true);
+
+    // Resetting sprite restores defaults
+    useEditorStore.getState().updateSprite({ cellWidth: 64, margin: 8 });
+    useEditorStore.getState().resetSprite();
+    expect(useEditorStore.getState().sprite.cellWidth).toBe(16);
+    expect(useEditorStore.getState().sprite.margin).toBe(0);
   });
 
   it("sanitizes filenames identically to Rust naming rules", () => {
