@@ -15,7 +15,6 @@ import { ToolRail } from "./panels/ToolRail";
 import {
   doesRectFitSize,
   ExportResult,
-  getDirtyImagePaths,
   ImageInfo,
   SpriteCellCount,
   TrimBounds,
@@ -76,10 +75,17 @@ function App() {
   const toast = useEditorStore((s) => s.toast);
 
   const addImages = useEditorStore((s) => s.addImages);
-  const selectImageIndex = useEditorStore((s) => s.selectImageIndex);
-  const removeImageAt = useEditorStore((s) => s.removeImageAt);
   const requestCloseApp = useEditorStore((s) => s.requestCloseApp);
-  const clearPendingClose = useEditorStore((s) => s.clearPendingClose);
+  const beginExportForCloseQueue = useEditorStore(
+    (s) => s.beginExportForCloseQueue
+  );
+  const completeExportForCloseQueue = useEditorStore(
+    (s) => s.completeExportForCloseQueue
+  );
+  const discardCurrentInCloseQueue = useEditorStore(
+    (s) => s.discardCurrentInCloseQueue
+  );
+  const discardAllInCloseQueue = useEditorStore((s) => s.discardAllInCloseQueue);
   const markExported = useEditorStore((s) => s.markExported);
   const setOutputDir = useEditorStore((s) => s.setOutputDir);
   const setSelection = useEditorStore((s) => s.setSelection);
@@ -95,6 +101,29 @@ function App() {
   const setToast = useEditorStore((s) => s.setToast);
 
   const allowWindowCloseRef = useRef(false);
+
+  const destroyWindowNow = useCallback(async () => {
+    allowWindowCloseRef.current = true;
+    try {
+      await getCurrentWindow().destroy();
+    } catch (err) {
+      allowWindowCloseRef.current = false;
+      setToast({
+        kind: "error",
+        title: "Não foi possível fechar a janela",
+        detail: String(err),
+      });
+    }
+  }, [setToast]);
+
+  // Block default browser context menu everywhere while keeping keyboard copy/paste/cut in inputs
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => window.removeEventListener("contextmenu", onContextMenu);
+  }, []);
 
   // Auto-dismiss success toasts after 4.5s
   useEffect(() => {
@@ -479,6 +508,11 @@ function App() {
               res.skippedCount > 0 ? `, ${res.skippedCount} vazias ignoradas` : ""
             }`,
           });
+          if (state.closeQueue?.awaitingExport) {
+            if (completeExportForCloseQueue() === "close-app") {
+              await destroyWindowNow();
+            }
+          }
           return;
         }
 
@@ -506,6 +540,11 @@ function App() {
               res.jsonPath ? " + JSON" : ""
             }`,
           });
+          if (state.closeQueue?.awaitingExport) {
+            if (completeExportForCloseQueue() === "close-app") {
+              await destroyWindowNow();
+            }
+          }
           return;
         }
 
@@ -551,6 +590,11 @@ function App() {
           title: `Exportado: ${res.fileName}`,
           detail: `${res.width}×${res.height} px, PNG sem perda`,
         });
+        if (state.closeQueue?.awaitingExport) {
+          if (completeExportForCloseQueue() === "close-app") {
+            await destroyWindowNow();
+          }
+        }
       } catch (err) {
         setToast({
           kind: "error",
@@ -561,7 +605,15 @@ function App() {
         setExporting(false);
       }
     },
-    [closeExportModal, markExported, openExportModal, setExporting, setToast]
+    [
+      closeExportModal,
+      completeExportForCloseQueue,
+      destroyWindowNow,
+      markExported,
+      openExportModal,
+      setExporting,
+      setToast,
+    ]
   );
 
   // Confirm before closing window if there are unexported changes
@@ -591,36 +643,19 @@ function App() {
     };
   }, [requestCloseApp]);
 
-  const handleExportBeforeClose = useCallback(() => {
-    const state = useEditorStore.getState();
-    const pending = state.pendingClose;
-    if (!pending) return;
-
-    if (pending.type === "image") {
-      selectImageIndex(pending.index);
-    } else {
-      const dirtyPaths = getDirtyImagePaths(state.images, state.docStates);
-      if (dirtyPaths.length > 0) {
-        const idx = state.images.findIndex((i) => i.path === dirtyPaths[0]);
-        if (idx >= 0) selectImageIndex(idx);
-      }
+  const handleDiscardCurrentInQueue = useCallback(() => {
+    const outcome = discardCurrentInCloseQueue();
+    if (outcome === "close-app") {
+      void destroyWindowNow();
     }
-    clearPendingClose();
-    openExportModal("active");
-  }, [clearPendingClose, openExportModal, selectImageIndex]);
+  }, [destroyWindowNow, discardCurrentInCloseQueue]);
 
-  const handleDiscardAndClose = useCallback(() => {
-    const pending = useEditorStore.getState().pendingClose;
-    if (!pending) return;
-
-    if (pending.type === "image") {
-      removeImageAt(pending.index);
-    } else {
-      clearPendingClose();
-      allowWindowCloseRef.current = true;
-      void getCurrentWindow().destroy();
+  const handleDiscardAllInQueue = useCallback(() => {
+    const outcome = discardAllInCloseQueue();
+    if (outcome === "close-app") {
+      void destroyWindowNow();
     }
-  }, [clearPendingClose, removeImageAt]);
+  }, [destroyWindowNow, discardAllInCloseQueue]);
 
   // Native Tauri drag-and-drop for opening one or more image files
   useEffect(() => {
@@ -661,8 +696,19 @@ function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
       const key = e.key.toLowerCase();
+
+      // Block browser reload shortcuts; allow DevTools shortcut only in dev
+      if (e.key === "F5" || (mod && key === "r")) {
+        e.preventDefault();
+        return;
+      }
+      if (!import.meta.env.DEV && (e.key === "F12" || (mod && e.shiftKey && key === "i"))) {
+        e.preventDefault();
+        return;
+      }
+
+      if (!mod) return;
 
       if (key === "e" && e.shiftKey) {
         e.preventDefault();
@@ -719,8 +765,9 @@ function App() {
       />
 
       <ConfirmCloseModal
-        onExportBeforeClose={handleExportBeforeClose}
-        onDiscardAndClose={handleDiscardAndClose}
+        onExportCurrent={beginExportForCloseQueue}
+        onDiscardCurrent={handleDiscardCurrentInQueue}
+        onDiscardAll={handleDiscardAllInQueue}
       />
 
       {toast && (

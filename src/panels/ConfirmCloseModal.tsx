@@ -3,37 +3,42 @@ import { X } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 
 interface ConfirmCloseModalProps {
-  onExportBeforeClose: () => void;
-  onDiscardAndClose: () => void;
+  onExportCurrent: () => void;
+  onDiscardCurrent: () => void;
+  onDiscardAll: () => void;
 }
 
 export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
-  onExportBeforeClose,
-  onDiscardAndClose,
+  onExportCurrent,
+  onDiscardCurrent,
+  onDiscardAll,
 }) => {
-  const pendingClose = useEditorStore((s) => s.pendingClose);
-  const clearPendingClose = useEditorStore((s) => s.clearPendingClose);
+  const closeQueue = useEditorStore((s) => s.closeQueue);
+  const images = useEditorStore((s) => s.images);
+  const cancelCloseQueue = useEditorStore((s) => s.cancelCloseQueue);
+
+  const visible = Boolean(closeQueue && !closeQueue.awaitingExport);
 
   useEffect(() => {
-    if (!pendingClose) return;
+    if (!visible) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") clearPendingClose();
+      if (e.key === "Escape") cancelCloseQueue();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearPendingClose, pendingClose]);
+  }, [cancelCloseQueue, visible]);
 
-  if (!pendingClose) return null;
+  if (!visible || !closeQueue || closeQueue.queue.length === 0) return null;
 
-  const message =
-    pendingClose.type === "image"
-      ? `${pendingClose.fileName} tem alterações não exportadas.`
-      : pendingClose.dirtyCount === 1
-        ? "Há 1 imagem com alterações não exportadas."
-        : `Há ${pendingClose.dirtyCount} imagens com alterações não exportadas.`;
+  const currentPath = closeQueue.queue[0];
+  const currentImg = images.find((i) => i.path === currentPath);
+  const fileName =
+    currentImg?.fileName ?? currentPath.split(/[/\\]/).pop() ?? "Imagem";
+  const showProgress = closeQueue.total > 1;
+  const showDiscardAll = closeQueue.mode === "app" && closeQueue.queue.length > 1;
 
   return (
-    <div className="modal-backdrop" onMouseDown={clearPendingClose}>
+    <div className="modal-backdrop" onMouseDown={cancelCloseQueue}>
       <div
         className="modal-dialog confirm-dialog"
         role="dialog"
@@ -42,41 +47,59 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 id="confirm-close-title">Alterações não exportadas</h2>
+          <div className="confirm-title-row">
+            <h2 id="confirm-close-title">Alterações não exportadas</h2>
+            {showProgress && (
+              <span className="confirm-progress">
+                {closeQueue.processed + 1} de {closeQueue.total}
+              </span>
+            )}
+          </div>
           <button
             type="button"
             className="modal-close"
-            onClick={clearPendingClose}
-            aria-label="Fechar"
+            onClick={cancelCloseQueue}
+            aria-label="Cancelar"
           >
             <X size={15} />
           </button>
         </div>
 
         <div className="confirm-body">
-          <p>{message}</p>
+          <p>
+            <strong>{fileName}</strong> tem alterações não exportadas.
+          </p>
         </div>
 
         <div className="modal-footer">
           <button
             type="button"
             className="btn-secondary-compact"
-            onClick={clearPendingClose}
+            onClick={cancelCloseQueue}
           >
             Cancelar
           </button>
           <div className="modal-footer-actions">
+            {showDiscardAll && (
+              <button
+                type="button"
+                className="btn-secondary-compact btn-danger-subtle"
+                onClick={onDiscardAll}
+              >
+                Descartar todas
+              </button>
+            )}
             <button
               type="button"
               className="btn-secondary-compact btn-danger-subtle"
-              onClick={onDiscardAndClose}
+              onClick={onDiscardCurrent}
             >
               Descartar
             </button>
             <button
               type="button"
               className="btn-export-primary"
-              onClick={onExportBeforeClose}
+              onClick={onExportCurrent}
             >
               Exportar
             </button>
