@@ -11,6 +11,10 @@ pub struct CropRecipe {
     pub output_dir: String,
     pub output_name: Option<String>,
     pub rotation: u16,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
     pub x: u32,
     pub y: u32,
     pub width: u32,
@@ -36,6 +40,24 @@ pub fn apply_lossless_rotation(img: DynamicImage, rotation: u16) -> Result<Dynam
             "Rotação inválida: {other}°. Use 0, 90, 180 ou 270."
         )),
     }
+}
+
+/// Applies lossless rotation (0/90/180/270° CW) followed by optional horizontal
+/// and vertical flips in the oriented coordinate space.
+pub fn apply_lossless_transform(
+    img: DynamicImage,
+    rotation: u16,
+    flip_h: bool,
+    flip_v: bool,
+) -> Result<DynamicImage, String> {
+    let mut transformed = apply_lossless_rotation(img, rotation)?;
+    if flip_h {
+        transformed = transformed.fliph();
+    }
+    if flip_v {
+        transformed = transformed.flipv();
+    }
+    Ok(transformed)
 }
 
 pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> {
@@ -66,7 +88,7 @@ pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> 
         .decode()
         .map_err(|e| format!("Erro ao decodificar imagem original: {e}"))?;
 
-    let oriented = apply_lossless_rotation(img, recipe.rotation)?;
+    let oriented = apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)?;
     let (img_w, img_h) = (oriented.width(), oriented.height());
 
     let end_x = recipe
@@ -161,6 +183,8 @@ mod tests {
             output_dir: out_dir.to_string_lossy().to_string(),
             output_name: Some("Corte Ação 01".to_string()),
             rotation: 0,
+            flip_h: false,
+            flip_v: false,
             x: 5,
             y: 4,
             width: 12,
@@ -211,6 +235,8 @@ mod tests {
                 output_dir: out_dir.to_string_lossy().to_string(),
                 output_name: Some(format!("rot_{rot}")),
                 rotation: rot,
+                flip_h: false,
+                flip_v: false,
                 x: 1,
                 y: 1,
                 width: 4,
@@ -243,6 +269,8 @@ mod tests {
             output_dir: dir.path().to_string_lossy().to_string(),
             output_name: Some("sprite".to_string()),
             rotation: 0,
+            flip_h: false,
+            flip_v: false,
             x: 0,
             y: 0,
             width: 8,
@@ -277,6 +305,8 @@ mod tests {
             output_dir: dir.path().to_string_lossy().to_string(),
             output_name: None,
             rotation: 0,
+            flip_h: false,
+            flip_v: false,
             x: 5,
             y: 0,
             width: 5,
@@ -289,5 +319,69 @@ mod tests {
             ..bad_bounds
         };
         assert!(crop_and_export_png(&zero_size).is_err());
+    }
+
+    #[test]
+    fn lossless_flip_horizontal_vertical_and_combined_with_rotation() {
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("flip_src.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let original = make_pattern_image(12, 8);
+        original.save(&src_path).unwrap();
+        let dyn_orig = DynamicImage::ImageRgba8(original);
+
+        let cases: &[(u16, bool, bool)] = &[
+            (0, true, false),
+            (0, false, true),
+            (0, true, true),
+            (90, true, false),
+            (90, false, true),
+            (180, true, true),
+            (270, true, false),
+            (270, false, true),
+        ];
+
+        for &(rot, flip_h, flip_v) in cases {
+            let mut expected = match rot {
+                90 => dyn_orig.rotate90(),
+                180 => dyn_orig.rotate180(),
+                270 => dyn_orig.rotate270(),
+                _ => dyn_orig.clone(),
+            };
+            if flip_h {
+                expected = expected.fliph();
+            }
+            if flip_v {
+                expected = expected.flipv();
+            }
+            let expected_rgba = expected.to_rgba8();
+
+            let recipe = CropRecipe {
+                source_path: src_path.to_string_lossy().to_string(),
+                output_dir: out_dir.to_string_lossy().to_string(),
+                output_name: Some(format!("case_{rot}_{flip_h}_{flip_v}")),
+                rotation: rot,
+                flip_h,
+                flip_v,
+                x: 2,
+                y: 1,
+                width: 5,
+                height: 4,
+            };
+            let res = crop_and_export_png(&recipe).unwrap();
+            let exported = image::open(&res.output_path).unwrap().to_rgba8();
+            assert_eq!(exported.dimensions(), (5, 4));
+            for y in 0..4 {
+                for x in 0..5 {
+                    assert_eq!(
+                        exported.get_pixel(x, y),
+                        expected_rgba.get_pixel(x + 2, y + 1),
+                        "Pixel mismatch for rot={rot} flipH={flip_h} flipV={flip_v} at ({x},{y})"
+                    );
+                }
+            }
+        }
     }
 }

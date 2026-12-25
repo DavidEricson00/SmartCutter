@@ -5,6 +5,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ImageCanvas } from "./canvas/ImageCanvas";
 import { SidebarPanel } from "./panels/SidebarPanel";
 import { StatusBar } from "./panels/StatusBar";
+import { ToolOptionsBar } from "./panels/ToolOptionsBar";
+import { ToolRail } from "./panels/ToolRail";
 import { TopToolbar } from "./panels/TopToolbar";
 import { ExportResult, ImageInfo, useEditorStore } from "./store/useEditorStore";
 import "./App.css";
@@ -85,6 +87,8 @@ function App() {
           outputDir: state.outputDir,
           outputName: state.outputName.trim() || state.image.stem,
           rotation: state.rotation,
+          flipH: state.flipH,
+          flipV: state.flipV,
           x: state.selection.x,
           y: state.selection.y,
           width: state.selection.width,
@@ -120,7 +124,7 @@ function App() {
         }
       })
       .catch(() => {
-        // Running outside Tauri webview (e.g. plain Vite browser preview)
+        // Running outside Tauri webview
       });
 
     return () => {
@@ -147,7 +151,9 @@ function App() {
   return (
     <div className="app-shell">
       <TopToolbar onOpenImage={handleOpenImageDialog} />
+      <ToolOptionsBar />
       <main className="workspace">
+        <ToolRail />
         <ImageCanvas onOpenImageDialog={handleOpenImageDialog} />
         <SidebarPanel
           onPickOutputDir={handlePickOutputDir}

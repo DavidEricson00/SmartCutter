@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Image as KonvaImage, Layer, Rect as KonvaRect, Stage } from "react-konva";
+import {
+  Group,
+  Image as KonvaImage,
+  Layer,
+  Rect as KonvaRect,
+  Stage,
+} from "react-konva";
 import type Konva from "konva";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEditorStore } from "../store/useEditorStore";
 import {
   clamp,
   computeDrawnRect,
+  getKonvaFlipGroupProps,
   getKonvaImagePlacement,
   getOrientedSize,
   HandleId,
+  isCenterModifierActive,
+  MAX_ZOOM,
+  MIN_ZOOM,
   ModifierFlags,
   moveRect,
   Point,
@@ -26,9 +36,6 @@ type DragInteraction =
   | { type: "draw"; anchor: Point; lastImgPoint: Point }
   | { type: "move"; startRect: Rect; startImgPoint: Point }
   | { type: "resize"; handle: HandleId; startRect: Rect };
-
-const MIN_ZOOM = 0.02;
-const MAX_ZOOM = 32;
 
 const HANDLE_CURSORS: Record<HandleId, string> = {
   nw: "nwse-resize",
@@ -89,18 +96,15 @@ function isPointInsideRect(pt: Point, rect: Rect): boolean {
   );
 }
 
-/**
- * Generates a small reusable checkerboard pattern canvas for transparency preview.
- */
 function createCheckerboardPattern(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 16;
   canvas.height = 16;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = "#2b2f36";
+    ctx.fillStyle = "#242424";
     ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = "#393f49";
+    ctx.fillStyle = "#313131";
     ctx.fillRect(0, 0, 8, 8);
     ctx.fillRect(8, 8, 8, 8);
   }
@@ -112,18 +116,21 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const stageRef = useRef<Konva.Stage>(null);
 
   const image = useEditorStore((s) => s.image);
+  const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
+  const flipH = useEditorStore((s) => s.flipH);
+  const flipV = useEditorStore((s) => s.flipV);
   const zoom = useEditorStore((s) => s.zoom);
   const stagePos = useEditorStore((s) => s.stagePos);
-  const fitTrigger = useEditorStore((s) => s.fitTrigger);
+  const viewportSize = useEditorStore((s) => s.viewportSize);
   const selection = useEditorStore((s) => s.selection);
-  const centerModifierKey = useEditorStore((s) => s.centerModifierKey);
 
+  const setViewportSize = useEditorStore((s) => s.setViewportSize);
   const setZoomAndPos = useEditorStore((s) => s.setZoomAndPos);
   const setSelection = useEditorStore((s) => s.setSelection);
   const setCursorPos = useEditorStore((s) => s.setCursorPos);
+  const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
-  const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 });
   const [htmlImage, setHtmlImage] = useState<HTMLImageElement | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -141,21 +148,72 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
   const checkerPattern = useMemo(() => createCheckerboardPattern(), []);
 
-  // Measure container dynamically
+  // Measure container dynamically and keep store viewportSize in sync
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
+    const syncSize = (width: number, height: number) => {
+      const next = {
+        width: Math.max(100, Math.floor(width)),
+        height: Math.max(100, Math.floor(height)),
+      };
+      setViewportSize(next);
+    };
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      syncSize(rect.width, rect.height);
+    }
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const { width, height } = entry.contentRect;
-        setViewportSize({
-          width: Math.max(100, Math.floor(width)),
-          height: Math.max(100, Math.floor(height)),
-        });
+        syncSize(entry.contentRect.width, entry.contentRect.height);
       }
     });
     observer.observe(el);
     return () => observer.disconnect();
+  }, [setViewportSize]);
+
+  // Native non-passive wheel listener for reliable zoom centered on mouse cursor
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onWheel = (evt: WheelEvent) => {
+      const state = useEditorStore.getState();
+      if (!state.image) return;
+      evt.preventDefault();
+
+      const rect = el.getBoundingClientRect();
+      const pointer = {
+        x: evt.clientX - rect.left,
+        y: evt.clientY - rect.top,
+      };
+
+      const oldZoom = liveZoomRef.current;
+      const oldPos = liveStagePosRef.current;
+      const scaleBy = 1.12;
+      const direction = evt.deltaY > 0 ? -1 : 1;
+      const newZoom = clamp(
+        direction > 0 ? oldZoom * scaleBy : oldZoom / scaleBy,
+        MIN_ZOOM,
+        MAX_ZOOM
+      );
+
+      const mousePointTo = {
+        x: (pointer.x - oldPos.x) / oldZoom,
+        y: (pointer.y - oldPos.y) / oldZoom,
+      };
+      const newPos = {
+        x: Math.round(pointer.x - mousePointTo.x * newZoom),
+        y: Math.round(pointer.y - mousePointTo.y * newZoom),
+      };
+
+      liveZoomRef.current = newZoom;
+      liveStagePosRef.current = newPos;
+      state.setZoomAndPos(newZoom, newPos);
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
   // Load image via Tauri asset protocol (fast even for 8000x8000)
@@ -199,36 +257,35 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     return getKonvaImagePlacement(image.width, image.height, rotation);
   }, [image, rotation]);
 
-  // Fit to screen when requested or when a new image/rotation loads
-  useEffect(() => {
-    if (!orientedSize) return;
-    const padding = 48;
-    const availW = Math.max(64, viewportSize.width - padding * 2);
-    const availH = Math.max(64, viewportSize.height - padding * 2);
-    const fitZoom = clamp(
-      Math.min(availW / orientedSize.width, availH / orientedSize.height, 1),
-      MIN_ZOOM,
-      MAX_ZOOM
+  const flipGroupProps = useMemo(() => {
+    if (!orientedSize) return { x: 0, y: 0, scaleX: 1, scaleY: 1 };
+    return getKonvaFlipGroupProps(
+      orientedSize.width,
+      orientedSize.height,
+      flipH,
+      flipV
     );
-    const x = Math.round((viewportSize.width - orientedSize.width * fitZoom) / 2);
-    const y = Math.round((viewportSize.height - orientedSize.height * fitZoom) / 2);
-    setZoomAndPos(fitZoom, { x, y });
-  }, [fitTrigger, orientedSize?.width, orientedSize?.height, setZoomAndPos]);
+  }, [orientedSize, flipH, flipV]);
 
   const getModifiers = useCallback(
     (evt: MouseEvent | KeyboardEvent): ModifierFlags => ({
       shift: evt.shiftKey,
-      center: centerModifierKey === "ctrl" ? evt.ctrlKey : evt.altKey,
+      center: isCenterModifierActive(evt),
     }),
-    [centerModifierKey]
+    []
   );
 
-  // Global keyboard listeners: Space (pan / reposition during draw), Arrow keys (nudge), Escape
+  // Global keyboard listeners: Space, Tool shortcuts (M/H), Arrow keys (nudge), Escape
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName.toLowerCase();
-      return tag === "input" || tag === "textarea" || tag === "select" || target.isContentEditable;
+      return (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target.isContentEditable
+      );
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -239,6 +296,18 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         spacePressedRef.current = true;
         setSpacePressed(true);
         return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "m") {
+          setActiveTool("rectangle");
+          return;
+        }
+        if (lower === "h") {
+          setActiveTool("hand");
+          return;
+        }
       }
 
       if (e.key === "Escape") {
@@ -289,43 +358,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onWindowBlur);
     };
-  }, [setSelection]);
-
-  // Wheel zoom centered at mouse pointer
-  const handleWheel = useCallback(
-    (e: Konva.KonvaEventObject<WheelEvent>) => {
-      e.evt.preventDefault();
-      if (!image) return;
-      const stage = stageRef.current;
-      if (!stage) return;
-      const pointer = stage.getPointerPosition();
-      if (!pointer) return;
-
-      const oldZoom = liveZoomRef.current;
-      const oldPos = liveStagePosRef.current;
-      const scaleBy = 1.12;
-      const direction = e.evt.deltaY > 0 ? -1 : 1;
-      const newZoom = clamp(
-        direction > 0 ? oldZoom * scaleBy : oldZoom / scaleBy,
-        MIN_ZOOM,
-        MAX_ZOOM
-      );
-
-      const mousePointTo = {
-        x: (pointer.x - oldPos.x) / oldZoom,
-        y: (pointer.y - oldPos.y) / oldZoom,
-      };
-      const newPos = {
-        x: pointer.x - mousePointTo.x * newZoom,
-        y: pointer.y - mousePointTo.y * newZoom,
-      };
-
-      liveZoomRef.current = newZoom;
-      liveStagePosRef.current = newPos;
-      setZoomAndPos(newZoom, newPos);
-    },
-    [image, setZoomAndPos]
-  );
+  }, [setActiveTool, setSelection]);
 
   const handleMouseDown = useCallback(
     (e: Konva.KonvaEventObject<MouseEvent>) => {
@@ -335,8 +368,11 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       const pointer = stage.getPointerPosition();
       if (!pointer) return;
 
-      // Middle click or Space + left click -> pan canvas smoothly
-      if (e.evt.button === 1 || (e.evt.button === 0 && spacePressedRef.current)) {
+      const shouldPan =
+        e.evt.button === 1 ||
+        (e.evt.button === 0 && (spacePressedRef.current || activeTool === "hand"));
+
+      if (shouldPan) {
         e.evt.preventDefault();
         interactionRef.current = {
           type: "pan",
@@ -355,7 +391,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         liveZoomRef.current
       );
 
-      // 1. Check resize handles first
       if (selection) {
         const handle = hitTestHandle(imgPt, selection, liveZoomRef.current);
         if (handle) {
@@ -368,7 +403,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           return;
         }
 
-        // 2. Check inside existing selection -> move selection
         if (isPointInsideRect(imgPt, selection)) {
           interactionRef.current = {
             type: "move",
@@ -380,7 +414,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         }
       }
 
-      // 3. Start drawing a new selection rectangle
       const clampedAnchor: Point = {
         x: clamp(imgPt.x, 0, orientedSize.width),
         y: clamp(imgPt.y, 0, orientedSize.height),
@@ -397,7 +430,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         height: 1,
       });
     },
-    [orientedSize, selection, setSelection]
+    [activeTool, orientedSize, selection, setSelection]
   );
 
   const handleMouseMove = useCallback(
@@ -410,7 +443,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
       const interaction = interactionRef.current;
 
-      // Fast-path panning: move Konva Stage directly without React re-render per pixel!
       if (interaction?.type === "pan") {
         const dx = e.evt.clientX - interaction.startScreen.x;
         const dy = e.evt.clientY - interaction.startScreen.y;
@@ -435,7 +467,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       });
 
       if (!interaction) {
-        if (spacePressedRef.current) {
+        if (spacePressedRef.current || activeTool === "hand") {
           setCursorStyle("grab");
         } else if (selection) {
           const handle = hitTestHandle(imgPt, selection, liveZoomRef.current);
@@ -455,7 +487,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       const mods = getModifiers(e.evt);
 
       if (interaction.type === "draw") {
-        // Holding Space while drawing repositions the anchor without releasing mouse!
         if (spacePressedRef.current) {
           const dx = imgPt.x - interaction.lastImgPoint.x;
           const dy = imgPt.y - interaction.lastImgPoint.y;
@@ -494,7 +525,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         );
       }
     },
-    [getModifiers, orientedSize, selection, setCursorPos, setSelection]
+    [activeTool, getModifiers, orientedSize, selection, setCursorPos, setSelection]
   );
 
   const finishInteraction = useCallback(() => {
@@ -504,20 +535,23 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
     if (interaction.type === "pan") {
       setZoomAndPos(liveZoomRef.current, { ...liveStagePosRef.current });
-      setCursorStyle(spacePressedRef.current ? "grab" : "crosshair");
+      setCursorStyle(
+        spacePressedRef.current || activeTool === "hand" ? "grab" : "crosshair"
+      );
     }
-  }, [setZoomAndPos]);
+  }, [activeTool, setZoomAndPos]);
 
   useEffect(() => {
     window.addEventListener("mouseup", finishInteraction);
     return () => window.removeEventListener("mouseup", finishInteraction);
   }, [finishInteraction]);
 
-  const effectiveCursor = spacePressed
-    ? interactionRef.current?.type === "pan"
-      ? "grabbing"
-      : "grab"
-    : cursorStyle;
+  const effectiveCursor =
+    spacePressed || activeTool === "hand"
+      ? interactionRef.current?.type === "pan"
+        ? "grabbing"
+        : "grab"
+      : cursorStyle;
 
   const handleSize = 8 / zoom;
   const strokeWidth = 1.5 / zoom;
@@ -530,14 +564,18 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     >
       {!image && (
         <div className="empty-state">
-          <div className="empty-card">
-            <h2>Smart Cutter</h2>
-            <p>Arraste uma imagem aqui ou clique para abrir um arquivo.</p>
-            <button className="btn btn-primary" onClick={onOpenImageDialog}>
+          <div className="empty-content">
+            <h2>Abrir uma imagem para começar</h2>
+            <p>Arraste um arquivo para esta área ou escolha no computador.</p>
+            <button
+              type="button"
+              className="btn-export-primary btn-empty-open"
+              onClick={onOpenImageDialog}
+            >
               Abrir imagem
             </button>
-            <span className="empty-hint">
-              PNG, JPEG, WebP, BMP, TIFF ou GIF • O original nunca é alterado
+            <span className="empty-formats">
+              PNG, JPEG, WebP, BMP, TIFF ou GIF — o arquivo original nunca é alterado
             </span>
           </div>
         </div>
@@ -556,7 +594,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           y={stagePos.y}
           scaleX={zoom}
           scaleY={zoom}
-          onWheel={handleWheel}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={finishInteraction}
@@ -575,13 +612,20 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
               perfectDrawEnabled={false}
             />
             {htmlImage && (
-              <KonvaImage
-                image={htmlImage}
-                x={imagePlacement.x}
-                y={imagePlacement.y}
-                rotation={imagePlacement.rotation}
-                perfectDrawEnabled={false}
-              />
+              <Group
+                x={flipGroupProps.x}
+                y={flipGroupProps.y}
+                scaleX={flipGroupProps.scaleX}
+                scaleY={flipGroupProps.scaleY}
+              >
+                <KonvaImage
+                  image={htmlImage}
+                  x={imagePlacement.x}
+                  y={imagePlacement.y}
+                  rotation={imagePlacement.rotation}
+                  perfectDrawEnabled={false}
+                />
+              </Group>
             )}
           </Layer>
 
@@ -589,13 +633,12 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           <Layer listening={false}>
             {selection && (
               <>
-                {/* Dim outside the selection */}
                 <KonvaRect
                   x={0}
                   y={0}
                   width={orientedSize.width}
                   height={selection.y}
-                  fill="rgba(0, 0, 0, 0.5)"
+                  fill="rgba(0, 0, 0, 0.55)"
                   perfectDrawEnabled={false}
                 />
                 <KonvaRect
@@ -606,7 +649,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                     0,
                     orientedSize.height - (selection.y + selection.height)
                   )}
-                  fill="rgba(0, 0, 0, 0.5)"
+                  fill="rgba(0, 0, 0, 0.55)"
                   perfectDrawEnabled={false}
                 />
                 <KonvaRect
@@ -614,7 +657,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   y={selection.y}
                   width={selection.x}
                   height={selection.height}
-                  fill="rgba(0, 0, 0, 0.5)"
+                  fill="rgba(0, 0, 0, 0.55)"
                   perfectDrawEnabled={false}
                 />
                 <KonvaRect
@@ -625,17 +668,16 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                     orientedSize.width - (selection.x + selection.width)
                   )}
                   height={selection.height}
-                  fill="rgba(0, 0, 0, 0.5)"
+                  fill="rgba(0, 0, 0, 0.55)"
                   perfectDrawEnabled={false}
                 />
 
-                {/* Crisp selection border */}
                 <KonvaRect
                   x={selection.x}
                   y={selection.y}
                   width={selection.width}
                   height={selection.height}
-                  stroke="#38bdf8"
+                  stroke="#1473e6"
                   strokeWidth={strokeWidth}
                   perfectDrawEnabled={false}
                 />
@@ -650,7 +692,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   perfectDrawEnabled={false}
                 />
 
-                {/* 8 resize handles */}
                 {HANDLE_IDS.map((id) => {
                   const pt = getHandleCenter(selection, id);
                   return (
@@ -661,7 +702,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                       width={handleSize}
                       height={handleSize}
                       fill="#ffffff"
-                      stroke="#0284c7"
+                      stroke="#1473e6"
                       strokeWidth={1.5 / zoom}
                       perfectDrawEnabled={false}
                     />
