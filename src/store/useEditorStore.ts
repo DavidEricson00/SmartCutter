@@ -70,9 +70,15 @@ export interface ToastMessage {
   detail?: string;
 }
 
-export type PendingClose =
-  | { type: "image"; index: number; fileName: string }
-  | { type: "app"; dirtyCount: number };
+export interface CloseQueueState {
+  mode: "image" | "app";
+  queue: string[];
+  total: number;
+  processed: number;
+  awaitingExport: boolean;
+}
+
+export type CloseQueueOutcome = "close-app" | "continue" | "done";
 
 export type ActiveTool = "rectangle" | "hand" | "sprite" | "trim";
 export type ExportModalMode = "active" | "batch";
@@ -155,7 +161,7 @@ interface EditorState {
   trimPreviewLoading: boolean;
   exportModalOpen: boolean;
   exportModalMode: ExportModalMode;
-  pendingClose: PendingClose | null;
+  closeQueue: CloseQueueState | null;
   isExporting: boolean;
   toast: ToastMessage | null;
 
@@ -166,7 +172,11 @@ interface EditorState {
   removeImageAt: (index: number) => void;
   requestCloseImage: (index: number) => boolean;
   requestCloseApp: () => boolean;
-  clearPendingClose: () => void;
+  beginExportForCloseQueue: () => void;
+  completeExportForCloseQueue: () => CloseQueueOutcome;
+  discardCurrentInCloseQueue: () => CloseQueueOutcome;
+  discardAllInCloseQueue: () => CloseQueueOutcome;
+  cancelCloseQueue: () => void;
   markExported: (paths: string[]) => void;
   clearImage: () => void;
   setActiveTool: (tool: ActiveTool) => void;
@@ -227,7 +237,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   trimPreviewLoading: false,
   exportModalOpen: false,
   exportModalMode: "active",
-  pendingClose: null,
+  closeQueue: null,
   isExporting: false,
   toast: null,
 
@@ -374,7 +384,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           spriteCount: null,
           cursorPos: null,
           outputName: "",
-          pendingClose: null,
         };
       }
 
@@ -398,7 +407,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
-        pendingClose: null,
       };
     }),
 
@@ -410,8 +418,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       state.removeImageAt(index);
       return true;
     }
+    state.selectImageIndex(index);
     set({
-      pendingClose: { type: "image", index, fileName: target.fileName },
+      closeQueue: {
+        mode: "image",
+        queue: [target.path],
+        total: 1,
+        processed: 0,
+        awaitingExport: false,
+      },
     });
     return false;
   },
@@ -422,13 +437,111 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (dirtyPaths.length === 0) {
       return true;
     }
+    const firstIdx = state.images.findIndex((i) => i.path === dirtyPaths[0]);
+    if (firstIdx >= 0) {
+      state.selectImageIndex(firstIdx);
+    }
     set({
-      pendingClose: { type: "app", dirtyCount: dirtyPaths.length },
+      closeQueue: {
+        mode: "app",
+        queue: dirtyPaths,
+        total: dirtyPaths.length,
+        processed: 0,
+        awaitingExport: false,
+      },
     });
     return false;
   },
 
-  clearPendingClose: () => set({ pendingClose: null }),
+  beginExportForCloseQueue: () => {
+    const state = get();
+    const cq = state.closeQueue;
+    if (!cq || cq.queue.length === 0) return;
+    const targetPath = cq.queue[0];
+    const idx = state.images.findIndex((i) => i.path === targetPath);
+    if (idx >= 0) {
+      state.selectImageIndex(idx);
+    }
+    set({
+      closeQueue: { ...cq, awaitingExport: true },
+      exportModalOpen: true,
+      exportModalMode: "active",
+    });
+  },
+
+  completeExportForCloseQueue: () => {
+    const state = get();
+    const cq = state.closeQueue;
+    if (!cq || cq.queue.length === 0) return "done";
+
+    const currentPath = cq.queue[0];
+    const idx = state.images.findIndex((i) => i.path === currentPath);
+    if (idx >= 0) {
+      state.removeImageAt(idx);
+    }
+
+    const remaining = cq.queue.slice(1);
+    if (remaining.length === 0) {
+      set({ closeQueue: null });
+      return cq.mode === "app" ? "close-app" : "done";
+    }
+
+    const afterRemove = get();
+    const nextIdx = afterRemove.images.findIndex((i) => i.path === remaining[0]);
+    if (nextIdx >= 0) {
+      afterRemove.selectImageIndex(nextIdx);
+    }
+    set({
+      closeQueue: {
+        ...cq,
+        queue: remaining,
+        processed: cq.processed + 1,
+        awaitingExport: false,
+      },
+    });
+    return "continue";
+  },
+
+  discardCurrentInCloseQueue: () => {
+    const state = get();
+    const cq = state.closeQueue;
+    if (!cq || cq.queue.length === 0) return "done";
+
+    const currentPath = cq.queue[0];
+    const idx = state.images.findIndex((i) => i.path === currentPath);
+    if (idx >= 0) {
+      state.removeImageAt(idx);
+    }
+
+    const remaining = cq.queue.slice(1);
+    if (remaining.length === 0) {
+      set({ closeQueue: null });
+      return cq.mode === "app" ? "close-app" : "done";
+    }
+
+    const afterRemove = get();
+    const nextIdx = afterRemove.images.findIndex((i) => i.path === remaining[0]);
+    if (nextIdx >= 0) {
+      afterRemove.selectImageIndex(nextIdx);
+    }
+    set({
+      closeQueue: {
+        ...cq,
+        queue: remaining,
+        processed: cq.processed + 1,
+        awaitingExport: false,
+      },
+    });
+    return "continue";
+  },
+
+  discardAllInCloseQueue: () => {
+    const cq = get().closeQueue;
+    set({ closeQueue: null, exportModalOpen: false });
+    return cq?.mode === "app" ? "close-app" : "done";
+  },
+
+  cancelCloseQueue: () => set({ closeQueue: null }),
 
   markExported: (paths) =>
     set((state) => {
@@ -456,7 +569,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       trimPreviewBounds: null,
       spriteCount: null,
       cursorPos: null,
-      pendingClose: null,
+      closeQueue: null,
       toast: null,
     }),
 
@@ -716,7 +829,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   openExportModal: (mode = "active") =>
     set({ exportModalOpen: true, exportModalMode: mode }),
 
-  closeExportModal: () => set({ exportModalOpen: false }),
+  closeExportModal: () =>
+    set((state) => ({
+      exportModalOpen: false,
+      closeQueue: state.closeQueue?.awaitingExport
+        ? { ...state.closeQueue, awaitingExport: false }
+        : state.closeQueue,
+    })),
 
   setExporting: (isExporting) => set({ isExporting }),
   setToast: (toast) => set({ toast }),
