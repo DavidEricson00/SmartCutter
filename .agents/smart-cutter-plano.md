@@ -206,21 +206,23 @@ São 5 passos. Só avance quando todas as verificações passarem, e faça um co
 - [ ] Exportar duas vezes não sobrescreve o primeiro arquivo.
 - [ ] Uma imagem grande (ex.: 8000×8000) se move sem travar no Linux.
 
-### Passo 2: sprite sheet e menor área
-**Fazer:** grade por tamanho de célula, margem, espaçamento, pular vazias, menor área e caixa comum.
+### Passo 2: sprite sheet, menor área e área fixa
+**Fazer:** grade de sprites compacta (modo célula ou colunas/linhas, "Avançado" com margem, espaçamento, DX/DY e ignorar vazias com contagem real de arquivos, botão Limpar, aviso de sobra e exportação para subpasta), menor área (limiar de opacidade, margem, prévia do limite e JSON opcional), menu superior estilo Adobe (Arquivo, Editar, Imagem), janela de Exportar (`Ctrl+E`) com prévia e lembrança das opções + exportação rápida (`Ctrl+Shift+E`), área fixa ("Manter área"), várias imagens com miniaturas, "Exportar em todas" (avisando se não couber sem cortar errado) e Salvar/Carregar área em JSON. *(Caixa comum removida da interface.)*
 
 **Verificar:**
-- [ ] Uma folha 16×64 com células 16×16 gera 4 arquivos corretos.
+- [ ] Uma folha 16×64 com células 16×16 gera 4 arquivos corretos em subpasta; com "Ignorar vazias", mostra a quantidade real de arquivos antes de exportar.
 - [ ] Um desenho em fundo transparente sai sem bordas sobrando.
-- [ ] Duas camadas cortadas com caixa comum continuam alinhadas.
+- [ ] "Manter área" preserva a seleção ao trocar de imagem por miniaturas; "Exportar em todas" exporta as válidas e avisa sem cortar errado quando a área não couber.
+- [ ] Salvar e carregar área em JSON restaura X, Y, largura e altura corretamente.
+- [ ] `Ctrl+E` abre a janela de exportação com prévia e `Ctrl+Shift+E` exporta direto com as últimas opções.
 
-### Passo 3: áreas salvas e repetição
-**Fazer:** salvar áreas, aplicar em lote, vários recortes, repetir o último corte e prévia.
+### Passo 3: áreas salvas e repetição *(em parte adiantado no Passo 2)*
+**Fazer:** biblioteca interna de áreas salvas (além do JSON já disponível no Passo 2), perguntar entre manter pixels ou escalar em imagens de tamanho diferente, vários recortes numerados de uma vez e repetir o último corte (`Ctrl+R`). *(Abrir várias imagens, "Manter área", "Exportar em todas", prévia na janela de exportação e salvar/carregar área em JSON já foram concluídos no Passo 2.)*
 
 **Verificar:**
-- [ ] A área continua salva depois de fechar o app.
-- [ ] Ela cai nas mesmas coordenadas em outra imagem de mesmo tamanho.
-- [ ] Um lote com um arquivo inválido termina os demais e informa o erro.
+- [ ] Áreas salvas na biblioteca continuam disponíveis depois de fechar o app.
+- [ ] Em imagem de tamanho diferente, oferece manter pixels ou escalar.
+- [ ] Vários recortes numerados exportam todos de uma vez; `Ctrl+R` repete o último corte.
 
 ### Passo 4: seleções e edição
 **Fazer:** elipse, laço, polígono, varinha, somar, subtrair, inverter, remover, desfazer e refazer.

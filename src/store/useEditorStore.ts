@@ -48,18 +48,25 @@ export interface TrimSettings {
   alphaThreshold: number;
   margin: number;
   saveJson: boolean;
-  commonBoxFiles: string[];
 }
 
-export interface ExportFeedback {
+export interface SpriteCellCount {
+  totalCells: number;
+  nonEmptyCells: number;
+  skippedCells: number;
+}
+
+export interface ToastMessage {
+  kind: "success" | "warning" | "error";
   title: string;
-  detail: string;
-  path: string;
+  detail?: string;
 }
 
 export type ActiveTool = "rectangle" | "hand" | "sprite" | "trim";
+export type ExportModalMode = "active" | "batch";
 
 const STORAGE_OUTPUT_DIR_KEY = "smart-cutter.outputDir";
+const STORAGE_SAVE_JSON_KEY = "smart-cutter.trimSaveJson";
 
 function loadStoredString(key: string): string {
   try {
@@ -73,11 +80,24 @@ function saveStoredString(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
-    // Ignore storage errors in non-browser test environments
+    // Ignore in non-browser test environments
   }
 }
 
+export function doesRectFitSize(rect: Rect, size: Size): boolean {
+  return (
+    rect.x >= 0 &&
+    rect.y >= 0 &&
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.x + rect.width <= size.width &&
+    rect.y + rect.height <= size.height
+  );
+}
+
 interface EditorState {
+  images: ImageInfo[];
+  activeImageIndex: number;
   image: ImageInfo | null;
   activeTool: ActiveTool;
   rotation: Rotation;
@@ -87,18 +107,25 @@ interface EditorState {
   stagePos: Point;
   viewportSize: Size;
   selection: Rect | null;
+  keepArea: boolean;
   cursorPos: Point | null;
   outputDir: string;
   outputName: string;
   sprite: SpriteSettings;
+  spriteCount: SpriteCellCount | null;
+  spriteCountLoading: boolean;
   trim: TrimSettings;
   trimPreviewBounds: TrimBounds | null;
   trimPreviewLoading: boolean;
+  exportModalOpen: boolean;
+  exportModalMode: ExportModalMode;
   isExporting: boolean;
-  lastFeedback: ExportFeedback | null;
-  error: string | null;
+  toast: ToastMessage | null;
 
   setImage: (info: ImageInfo) => void;
+  addImages: (infos: ImageInfo[]) => void;
+  selectImageIndex: (index: number) => void;
+  removeImageAt: (index: number) => void;
   clearImage: () => void;
   setActiveTool: (tool: ActiveTool) => void;
   rotateRight: () => void;
@@ -112,19 +139,26 @@ interface EditorState {
   zoomTo100: () => void;
   fitToScreen: () => void;
   setSelection: (rect: Rect | null) => void;
+  setKeepArea: (keep: boolean) => void;
   setCursorPos: (pos: Point | null) => void;
   setOutputDir: (dir: string) => void;
   setOutputName: (name: string) => void;
   updateSprite: (patch: Partial<SpriteSettings>) => void;
+  resetSprite: () => void;
+  setSpriteCount: (count: SpriteCellCount | null) => void;
+  setSpriteCountLoading: (loading: boolean) => void;
   updateTrim: (patch: Partial<TrimSettings>) => void;
   setTrimPreviewBounds: (bounds: TrimBounds | null) => void;
   setTrimPreviewLoading: (loading: boolean) => void;
+  openExportModal: (mode?: ExportModalMode) => void;
+  closeExportModal: () => void;
   setExporting: (exporting: boolean) => void;
-  setLastFeedback: (feedback: ExportFeedback | null) => void;
-  setError: (err: string | null) => void;
+  setToast: (toast: ToastMessage | null) => void;
 }
 
 export const useEditorStore = create<EditorState>((set) => ({
+  images: [],
+  activeImageIndex: -1,
   image: null,
   activeTool: "rectangle",
   rotation: 0,
@@ -134,21 +168,24 @@ export const useEditorStore = create<EditorState>((set) => ({
   stagePos: { x: 0, y: 0 },
   viewportSize: { width: 800, height: 600 },
   selection: null,
+  keepArea: false,
   cursorPos: null,
   outputDir: loadStoredString(STORAGE_OUTPUT_DIR_KEY),
   outputName: "",
   sprite: { ...DEFAULT_SPRITE_SETTINGS },
+  spriteCount: null,
+  spriteCountLoading: false,
   trim: {
     alphaThreshold: 0,
     margin: 0,
-    saveJson: false,
-    commonBoxFiles: [],
+    saveJson: loadStoredString(STORAGE_SAVE_JSON_KEY) === "true",
   },
   trimPreviewBounds: null,
   trimPreviewLoading: false,
+  exportModalOpen: false,
+  exportModalMode: "active",
   isExporting: false,
-  lastFeedback: null,
-  error: null,
+  toast: null,
 
   setImage: (info) =>
     set((state) => {
@@ -157,31 +194,140 @@ export const useEditorStore = create<EditorState>((set) => ({
         state.viewportSize
       );
       return {
+        images: [info],
+        activeImageIndex: 0,
         image: info,
         rotation: 0,
         flipH: false,
         flipV: false,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: null,
+        selection: state.keepArea ? state.selection : null,
         trimPreviewBounds: null,
+        spriteCount: null,
         outputName: info.stem,
-        lastFeedback: null,
-        error: null,
+        toast: null,
+      };
+    }),
+
+  addImages: (infos) =>
+    set((state) => {
+      if (infos.length === 0) return state;
+      const existingByPath = new Map(state.images.map((img, i) => [img.path, i]));
+      const nextImages = [...state.images];
+      let targetIndex = -1;
+
+      for (const info of infos) {
+        const existingIdx = existingByPath.get(info.path);
+        if (existingIdx !== undefined) {
+          if (targetIndex === -1) targetIndex = existingIdx;
+        } else {
+          if (targetIndex === -1) targetIndex = nextImages.length;
+          existingByPath.set(info.path, nextImages.length);
+          nextImages.push(info);
+        }
+      }
+
+      const active = nextImages[targetIndex];
+      const fitted = computeFitView(
+        { width: active.width, height: active.height },
+        state.viewportSize
+      );
+
+      return {
+        images: nextImages,
+        activeImageIndex: targetIndex,
+        image: active,
+        rotation: 0,
+        flipH: false,
+        flipV: false,
+        zoom: fitted.zoom,
+        stagePos: fitted.stagePos,
+        selection: state.keepArea ? state.selection : null,
+        trimPreviewBounds: null,
+        spriteCount: null,
+        outputName: active.stem,
+      };
+    }),
+
+  selectImageIndex: (index) =>
+    set((state) => {
+      if (index < 0 || index >= state.images.length) return state;
+      if (index === state.activeImageIndex) return state;
+      const active = state.images[index];
+      const fitted = computeFitView(
+        { width: active.width, height: active.height },
+        state.viewportSize
+      );
+      return {
+        activeImageIndex: index,
+        image: active,
+        rotation: 0,
+        flipH: false,
+        flipV: false,
+        zoom: fitted.zoom,
+        stagePos: fitted.stagePos,
+        selection: state.keepArea ? state.selection : null,
+        trimPreviewBounds: null,
+        spriteCount: null,
+        outputName: active.stem,
+      };
+    }),
+
+  removeImageAt: (index) =>
+    set((state) => {
+      if (index < 0 || index >= state.images.length) return state;
+      const nextImages = state.images.filter((_, i) => i !== index);
+      if (nextImages.length === 0) {
+        return {
+          images: [],
+          activeImageIndex: -1,
+          image: null,
+          rotation: 0,
+          flipH: false,
+          flipV: false,
+          selection: state.keepArea ? state.selection : null,
+          trimPreviewBounds: null,
+          spriteCount: null,
+          cursorPos: null,
+          outputName: "",
+        };
+      }
+      const nextIndex = Math.min(state.activeImageIndex, nextImages.length - 1);
+      const active = nextImages[Math.max(0, nextIndex)];
+      const fitted = computeFitView(
+        { width: active.width, height: active.height },
+        state.viewportSize
+      );
+      return {
+        images: nextImages,
+        activeImageIndex: Math.max(0, nextIndex),
+        image: active,
+        rotation: 0,
+        flipH: false,
+        flipV: false,
+        zoom: fitted.zoom,
+        stagePos: fitted.stagePos,
+        selection: state.keepArea ? state.selection : null,
+        trimPreviewBounds: null,
+        spriteCount: null,
+        outputName: active.stem,
       };
     }),
 
   clearImage: () =>
     set({
+      images: [],
+      activeImageIndex: -1,
       image: null,
       rotation: 0,
       flipH: false,
       flipV: false,
       selection: null,
       trimPreviewBounds: null,
+      spriteCount: null,
       cursorPos: null,
-      lastFeedback: null,
-      error: null,
+      toast: null,
     }),
 
   setActiveTool: (activeTool) => set({ activeTool }),
@@ -330,6 +476,8 @@ export const useEditorStore = create<EditorState>((set) => ({
 
   setSelection: (selection) => set({ selection }),
 
+  setKeepArea: (keepArea) => set({ keepArea }),
+
   setCursorPos: (cursorPos) => set({ cursorPos }),
 
   setOutputDir: (outputDir) => {
@@ -344,15 +492,31 @@ export const useEditorStore = create<EditorState>((set) => ({
       sprite: { ...state.sprite, ...patch },
     })),
 
+  resetSprite: () =>
+    set({
+      sprite: { ...DEFAULT_SPRITE_SETTINGS },
+    }),
+
+  setSpriteCount: (spriteCount) => set({ spriteCount }),
+  setSpriteCountLoading: (spriteCountLoading) => set({ spriteCountLoading }),
+
   updateTrim: (patch) =>
-    set((state) => ({
-      trim: { ...state.trim, ...patch },
-    })),
+    set((state) => {
+      const next = { ...state.trim, ...patch };
+      if (patch.saveJson !== undefined) {
+        saveStoredString(STORAGE_SAVE_JSON_KEY, String(patch.saveJson));
+      }
+      return { trim: next };
+    }),
 
   setTrimPreviewBounds: (trimPreviewBounds) => set({ trimPreviewBounds }),
   setTrimPreviewLoading: (trimPreviewLoading) => set({ trimPreviewLoading }),
 
+  openExportModal: (mode = "active") =>
+    set({ exportModalOpen: true, exportModalMode: mode }),
+
+  closeExportModal: () => set({ exportModalOpen: false }),
+
   setExporting: (isExporting) => set({ isExporting }),
-  setLastFeedback: (lastFeedback) => set({ lastFeedback }),
-  setError: (error) => set({ error }),
+  setToast: (toast) => set({ toast }),
 }));

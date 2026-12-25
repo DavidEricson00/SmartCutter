@@ -1,0 +1,242 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
+import { useEditorStore } from "../store/useEditorStore";
+import { getOrientedSize } from "../tools/rectangle/rectMath";
+
+interface MenuBarProps {
+  onOpenImages: () => void;
+  onOpenExportModal: () => void;
+  onQuickExport: () => void;
+  onSaveAreaJson: () => void;
+  onLoadAreaJson: () => void;
+}
+
+type MenuId = "arquivo" | "editar" | "imagem";
+
+export const MenuBar: React.FC<MenuBarProps> = ({
+  onOpenImages,
+  onOpenExportModal,
+  onQuickExport,
+  onSaveAreaJson,
+  onLoadAreaJson,
+}) => {
+  const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
+  const barRef = useRef<HTMLElement>(null);
+
+  const image = useEditorStore((s) => s.image);
+  const rotation = useEditorStore((s) => s.rotation);
+  const flipH = useEditorStore((s) => s.flipH);
+  const flipV = useEditorStore((s) => s.flipV);
+  const selection = useEditorStore((s) => s.selection);
+  const keepArea = useEditorStore((s) => s.keepArea);
+
+  const setSelection = useEditorStore((s) => s.setSelection);
+  const setKeepArea = useEditorStore((s) => s.setKeepArea);
+  const rotateRight = useEditorStore((s) => s.rotateRight);
+  const rotateLeft = useEditorStore((s) => s.rotateLeft);
+  const flipHorizontal = useEditorStore((s) => s.flipHorizontal);
+  const flipVertical = useEditorStore((s) => s.flipVertical);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (barRef.current && !barRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const runAndClose = (fn: () => void) => {
+    setOpenMenu(null);
+    fn();
+  };
+
+  const selectFullImage = () => {
+    if (!image) return;
+    const size = getOrientedSize(image.width, image.height, rotation);
+    setSelection({ x: 0, y: 0, width: size.width, height: size.height });
+  };
+
+  return (
+    <header ref={barRef} className="menu-bar" role="menubar" aria-label="Menu principal">
+      <div className="menu-items">
+        {/* Arquivo */}
+        <div className="menu-root">
+          <button
+            type="button"
+            className={`menu-trigger${openMenu === "arquivo" ? " is-open" : ""}`}
+            onClick={() => setOpenMenu((m) => (m === "arquivo" ? null : "arquivo"))}
+            onMouseEnter={() => openMenu && setOpenMenu("arquivo")}
+          >
+            Arquivo
+          </button>
+          {openMenu === "arquivo" && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(onOpenImages)}
+              >
+                <span>Abrir imagem(ns)...</span>
+                <span className="menu-shortcut">Ctrl+O</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(onOpenExportModal)}
+              >
+                <span>Exportar...</span>
+                <span className="menu-shortcut">Ctrl+E</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(onQuickExport)}
+              >
+                <span>Exportação rápida</span>
+                <span className="menu-shortcut">Ctrl+Shift+E</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image || !selection}
+                onClick={() => runAndClose(onSaveAreaJson)}
+              >
+                <span>Salvar área (JSON)...</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(onLoadAreaJson)}
+              >
+                <span>Carregar área (JSON)...</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Editar */}
+        <div className="menu-root">
+          <button
+            type="button"
+            className={`menu-trigger${openMenu === "editar" ? " is-open" : ""}`}
+            onClick={() => setOpenMenu((m) => (m === "editar" ? null : "editar"))}
+            onMouseEnter={() => openMenu && setOpenMenu("editar")}
+          >
+            Editar
+          </button>
+          {openMenu === "editar" && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(selectFullImage)}
+              >
+                <span>Selecionar tudo</span>
+                <span className="menu-shortcut">Ctrl+A</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(() => setSelection(null))}
+              >
+                <span>Limpar seleção</span>
+                <span className="menu-shortcut">Esc</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(() => setKeepArea(!keepArea))}
+              >
+                <span className="menu-check-label">
+                  <span className="menu-check-slot">
+                    {keepArea && <Check size={12} />}
+                  </span>
+                  <span>Manter área ao trocar imagem</span>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Imagem */}
+        <div className="menu-root">
+          <button
+            type="button"
+            className={`menu-trigger${openMenu === "imagem" ? " is-open" : ""}`}
+            onClick={() => setOpenMenu((m) => (m === "imagem" ? null : "imagem"))}
+            onMouseEnter={() => openMenu && setOpenMenu("imagem")}
+          >
+            Imagem
+          </button>
+          {openMenu === "imagem" && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(rotateRight)}
+              >
+                <span>Girar 90° horário</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(rotateLeft)}
+              >
+                <span>Girar 90° anti-horário</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(flipHorizontal)}
+              >
+                <span className="menu-check-label">
+                  <span className="menu-check-slot">
+                    {flipH && <Check size={12} />}
+                  </span>
+                  <span>Inverter horizontal</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(flipVertical)}
+              >
+                <span className="menu-check-label">
+                  <span className="menu-check-slot">
+                    {flipV && <Check size={12} />}
+                  </span>
+                  <span>Inverter vertical</span>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bar-spacer" />
+
+      <div className="app-brand">Smart Cutter</div>
+    </header>
+  );
+};
