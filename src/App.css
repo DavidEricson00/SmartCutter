@@ -204,19 +204,37 @@ body,
   gap: 8px;
 }
 
-.inline-field {
+/* Photoshop-style scrubbable numeric inputs */
+.scrub-field.is-inline {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--text-secondary);
 }
 
-.inline-field span {
+.scrub-field.is-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scrub-label {
   font-size: 11px;
+  color: var(--text-secondary);
+  cursor: ew-resize;
+  user-select: none;
 }
 
-.inline-field input[type="number"] {
-  width: 58px;
+.scrub-label:hover:not(.is-disabled) {
+  color: var(--text-primary);
+}
+
+.scrub-label.is-disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.scrub-input {
+  width: 56px;
   height: 22px;
   padding: 0 6px;
   border-radius: 3px;
@@ -226,14 +244,27 @@ body,
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   user-select: text;
+  appearance: textfield;
+  -moz-appearance: textfield;
 }
 
-.inline-field input[type="number"]:focus {
+.scrub-field.is-stacked .scrub-input {
+  width: 100%;
+  height: 24px;
+}
+
+.scrub-input::-webkit-inner-spin-button,
+.scrub-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.scrub-input:focus {
   outline: none;
   border-color: var(--accent);
 }
 
-.inline-field input[type="number"]:disabled {
+.scrub-input:disabled {
   opacity: 0.45;
 }
 
@@ -569,6 +600,21 @@ body,
   border-color: var(--warn-border);
 }
 
+.thumb-item.is-drag-over {
+  box-shadow: inset 2px 0 0 var(--accent);
+  background: #353535;
+}
+
+.thumb-dirty-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
 .thumb-img {
   width: 34px;
   height: 34px;
@@ -875,6 +921,29 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.confirm-dialog {
+  width: 400px;
+}
+
+.confirm-body {
+  padding: 16px 14px;
+}
+
+.confirm-body p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.btn-danger-subtle {
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.btn-danger-subtle:hover {
+  background: var(--error-bg);
 }
 
 /* Toast notification */
