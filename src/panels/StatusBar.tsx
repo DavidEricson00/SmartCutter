@@ -47,19 +47,19 @@ export const StatusBar: React.FC = () => {
       </div>
 
       <div className="status-right">
-        <span className="status-readout" title="Posição do cursor na imagem">
+        <span className="status-readout" title="Posição do cursor">
           <span className="readout-label">Cursor</span>
           <span className="readout-value">
-            {cursorPos ? `${cursorPos.x}, ${cursorPos.y}` : "—"}
+            {cursorPos ? `${cursorPos.x}, ${cursorPos.y}` : ""}
           </span>
         </span>
 
-        <span className="status-readout" title="Dimensões e origem da seleção">
+        <span className="status-readout" title="Tamanho da seleção">
           <span className="readout-label">Seleção</span>
           <span className="readout-value">
             {selection
               ? `${selection.width} × ${selection.height}`
-              : "—"}
+              : ""}
           </span>
         </span>
 
@@ -78,7 +78,7 @@ export const StatusBar: React.FC = () => {
           </button>
           <span
             className="zoom-readout"
-            title="Nível de zoom atual"
+            title="Zoom atual"
             aria-live="polite"
           >
             {zoomPercent}%
@@ -98,7 +98,7 @@ export const StatusBar: React.FC = () => {
             className="zoom-text-btn"
             onClick={fitToScreen}
             disabled={!image}
-            title="Ajustar imagem à tela"
+            title="Ajustar à tela"
           >
             <Maximize2 size={11} />
             <span>Ajustar</span>
@@ -108,7 +108,7 @@ export const StatusBar: React.FC = () => {
             className="zoom-text-btn"
             onClick={zoomTo100}
             disabled={!image}
-            title="Zoom em tamanho real (100%)"
+            title="Zoom 100%"
           >
             100%
           </button>

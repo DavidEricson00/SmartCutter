@@ -28,6 +28,14 @@ export interface ImageInfo {
   format: string;
 }
 
+export interface ImageDocState {
+  selection: Rect | null;
+  rotation: Rotation;
+  flipH: boolean;
+  flipV: boolean;
+  dirty: boolean;
+}
+
 export interface ExportResult {
   outputPath: string;
   fileName: string;
@@ -62,6 +70,10 @@ export interface ToastMessage {
   detail?: string;
 }
 
+export type PendingClose =
+  | { type: "image"; index: number; fileName: string }
+  | { type: "app"; dirtyCount: number };
+
 export type ActiveTool = "rectangle" | "hand" | "sprite" | "trim";
 export type ExportModalMode = "active" | "batch";
 
@@ -84,6 +96,29 @@ function saveStoredString(key: string, value: string): void {
   }
 }
 
+export function createDefaultDocState(): ImageDocState {
+  return {
+    selection: null,
+    rotation: 0,
+    flipH: false,
+    flipV: false,
+    dirty: false,
+  };
+}
+
+export function isDocDirty(doc?: ImageDocState): boolean {
+  return Boolean(doc?.dirty);
+}
+
+export function getDirtyImagePaths(
+  images: ImageInfo[],
+  docStates: Record<string, ImageDocState>
+): string[] {
+  return images
+    .filter((img) => isDocDirty(docStates[img.path]))
+    .map((img) => img.path);
+}
+
 export function doesRectFitSize(rect: Rect, size: Size): boolean {
   return (
     rect.x >= 0 &&
@@ -97,6 +132,7 @@ export function doesRectFitSize(rect: Rect, size: Size): boolean {
 
 interface EditorState {
   images: ImageInfo[];
+  docStates: Record<string, ImageDocState>;
   activeImageIndex: number;
   image: ImageInfo | null;
   activeTool: ActiveTool;
@@ -119,13 +155,19 @@ interface EditorState {
   trimPreviewLoading: boolean;
   exportModalOpen: boolean;
   exportModalMode: ExportModalMode;
+  pendingClose: PendingClose | null;
   isExporting: boolean;
   toast: ToastMessage | null;
 
   setImage: (info: ImageInfo) => void;
   addImages: (infos: ImageInfo[]) => void;
   selectImageIndex: (index: number) => void;
+  reorderImages: (fromIndex: number, toIndex: number) => void;
   removeImageAt: (index: number) => void;
+  requestCloseImage: (index: number) => boolean;
+  requestCloseApp: () => boolean;
+  clearPendingClose: () => void;
+  markExported: (paths: string[]) => void;
   clearImage: () => void;
   setActiveTool: (tool: ActiveTool) => void;
   rotateRight: () => void;
@@ -156,8 +198,9 @@ interface EditorState {
   setToast: (toast: ToastMessage | null) => void;
 }
 
-export const useEditorStore = create<EditorState>((set) => ({
+export const useEditorStore = create<EditorState>((set, get) => ({
   images: [],
+  docStates: {},
   activeImageIndex: -1,
   image: null,
   activeTool: "rectangle",
@@ -184,6 +227,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   trimPreviewLoading: false,
   exportModalOpen: false,
   exportModalMode: "active",
+  pendingClose: null,
   isExporting: false,
   toast: null,
 
@@ -193,8 +237,11 @@ export const useEditorStore = create<EditorState>((set) => ({
         { width: info.width, height: info.height },
         state.viewportSize
       );
+      const doc = createDefaultDocState();
+      const sel = state.keepArea ? state.selection : null;
       return {
         images: [info],
+        docStates: { [info.path]: { ...doc, selection: sel } },
         activeImageIndex: 0,
         image: info,
         rotation: 0,
@@ -202,7 +249,7 @@ export const useEditorStore = create<EditorState>((set) => ({
         flipV: false,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : null,
+        selection: sel,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: info.stem,
@@ -215,6 +262,7 @@ export const useEditorStore = create<EditorState>((set) => ({
       if (infos.length === 0) return state;
       const existingByPath = new Map(state.images.map((img, i) => [img.path, i]));
       const nextImages = [...state.images];
+      const nextDocs = { ...state.docStates };
       let targetIndex = -1;
 
       for (const info of infos) {
@@ -225,25 +273,30 @@ export const useEditorStore = create<EditorState>((set) => ({
           if (targetIndex === -1) targetIndex = nextImages.length;
           existingByPath.set(info.path, nextImages.length);
           nextImages.push(info);
+          nextDocs[info.path] = createDefaultDocState();
         }
       }
 
       const active = nextImages[targetIndex];
-      const fitted = computeFitView(
-        { width: active.width, height: active.height },
-        state.viewportSize
+      const activeDoc = nextDocs[active.path] ?? createDefaultDocState();
+      const oriented = getOrientedSize(
+        active.width,
+        active.height,
+        activeDoc.rotation
       );
+      const fitted = computeFitView(oriented, state.viewportSize);
 
       return {
         images: nextImages,
+        docStates: nextDocs,
         activeImageIndex: targetIndex,
         image: active,
-        rotation: 0,
-        flipH: false,
-        flipV: false,
+        rotation: activeDoc.rotation,
+        flipH: activeDoc.flipH,
+        flipV: activeDoc.flipV,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : null,
+        selection: state.keepArea ? state.selection : activeDoc.selection,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -255,32 +308,62 @@ export const useEditorStore = create<EditorState>((set) => ({
       if (index < 0 || index >= state.images.length) return state;
       if (index === state.activeImageIndex) return state;
       const active = state.images[index];
-      const fitted = computeFitView(
-        { width: active.width, height: active.height },
-        state.viewportSize
-      );
+      const doc = state.docStates[active.path] ?? createDefaultDocState();
+      const oriented = getOrientedSize(active.width, active.height, doc.rotation);
+      const fitted = computeFitView(oriented, state.viewportSize);
+
       return {
         activeImageIndex: index,
         image: active,
-        rotation: 0,
-        flipH: false,
-        flipV: false,
+        rotation: doc.rotation,
+        flipH: doc.flipH,
+        flipV: doc.flipV,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : null,
+        selection: state.keepArea ? state.selection : doc.selection,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
       };
     }),
 
+  reorderImages: (fromIndex, toIndex) =>
+    set((state) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= state.images.length ||
+        toIndex >= state.images.length
+      ) {
+        return state;
+      }
+      const activePath = state.image?.path;
+      const nextImages = [...state.images];
+      const [moved] = nextImages.splice(fromIndex, 1);
+      nextImages.splice(toIndex, 0, moved);
+      const nextActiveIndex = activePath
+        ? nextImages.findIndex((i) => i.path === activePath)
+        : state.activeImageIndex;
+
+      return {
+        images: nextImages,
+        activeImageIndex: nextActiveIndex,
+      };
+    }),
+
   removeImageAt: (index) =>
     set((state) => {
       if (index < 0 || index >= state.images.length) return state;
+      const removed = state.images[index];
       const nextImages = state.images.filter((_, i) => i !== index);
+      const nextDocs = { ...state.docStates };
+      delete nextDocs[removed.path];
+
       if (nextImages.length === 0) {
         return {
           images: [],
+          docStates: {},
           activeImageIndex: -1,
           image: null,
           rotation: 0,
@@ -291,33 +374,79 @@ export const useEditorStore = create<EditorState>((set) => ({
           spriteCount: null,
           cursorPos: null,
           outputName: "",
+          pendingClose: null,
         };
       }
+
       const nextIndex = Math.min(state.activeImageIndex, nextImages.length - 1);
       const active = nextImages[Math.max(0, nextIndex)];
-      const fitted = computeFitView(
-        { width: active.width, height: active.height },
-        state.viewportSize
-      );
+      const doc = nextDocs[active.path] ?? createDefaultDocState();
+      const oriented = getOrientedSize(active.width, active.height, doc.rotation);
+      const fitted = computeFitView(oriented, state.viewportSize);
+
       return {
         images: nextImages,
+        docStates: nextDocs,
         activeImageIndex: Math.max(0, nextIndex),
         image: active,
-        rotation: 0,
-        flipH: false,
-        flipV: false,
+        rotation: doc.rotation,
+        flipH: doc.flipH,
+        flipV: doc.flipV,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
-        selection: state.keepArea ? state.selection : null,
+        selection: state.keepArea ? state.selection : doc.selection,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
+        pendingClose: null,
       };
+    }),
+
+  requestCloseImage: (index) => {
+    const state = get();
+    const target = state.images[index];
+    if (!target) return true;
+    if (!isDocDirty(state.docStates[target.path])) {
+      state.removeImageAt(index);
+      return true;
+    }
+    set({
+      pendingClose: { type: "image", index, fileName: target.fileName },
+    });
+    return false;
+  },
+
+  requestCloseApp: () => {
+    const state = get();
+    const dirtyPaths = getDirtyImagePaths(state.images, state.docStates);
+    if (dirtyPaths.length === 0) {
+      return true;
+    }
+    set({
+      pendingClose: { type: "app", dirtyCount: dirtyPaths.length },
+    });
+    return false;
+  },
+
+  clearPendingClose: () => set({ pendingClose: null }),
+
+  markExported: (paths) =>
+    set((state) => {
+      if (paths.length === 0) return state;
+      const nextDocs = { ...state.docStates };
+      for (const path of paths) {
+        const existing = nextDocs[path];
+        if (existing) {
+          nextDocs[path] = { ...existing, dirty: false };
+        }
+      }
+      return { docStates: nextDocs };
     }),
 
   clearImage: () =>
     set({
       images: [],
+      docStates: {},
       activeImageIndex: -1,
       image: null,
       rotation: 0,
@@ -327,6 +456,7 @@ export const useEditorStore = create<EditorState>((set) => ({
       trimPreviewBounds: null,
       spriteCount: null,
       cursorPos: null,
+      pendingClose: null,
       toast: null,
     }),
 
@@ -341,6 +471,8 @@ export const useEditorStore = create<EditorState>((set) => ({
         state.rotation
       );
       const nextRot = rotateCW(state.rotation);
+      const nextFlipH = state.flipV;
+      const nextFlipV = state.flipH;
       const nextSize = getOrientedSize(
         state.image.width,
         state.image.height,
@@ -350,10 +482,21 @@ export const useEditorStore = create<EditorState>((set) => ({
         ? rotateRect90CW(state.selection, prevSize.width, prevSize.height)
         : null;
       const fitted = computeFitView(nextSize, state.viewportSize);
+      const nextDocs = {
+        ...state.docStates,
+        [state.image.path]: {
+          selection: nextSel,
+          rotation: nextRot,
+          flipH: nextFlipH,
+          flipV: nextFlipV,
+          dirty: true,
+        },
+      };
       return {
+        docStates: nextDocs,
         rotation: nextRot,
-        flipH: state.flipV,
-        flipV: state.flipH,
+        flipH: nextFlipH,
+        flipV: nextFlipV,
         selection: nextSel,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
@@ -369,6 +512,8 @@ export const useEditorStore = create<EditorState>((set) => ({
         state.rotation
       );
       const nextRot = rotateCCW(state.rotation);
+      const nextFlipH = state.flipV;
+      const nextFlipV = state.flipH;
       const nextSize = getOrientedSize(
         state.image.width,
         state.image.height,
@@ -378,10 +523,21 @@ export const useEditorStore = create<EditorState>((set) => ({
         ? rotateRect90CCW(state.selection, prevSize.width, prevSize.height)
         : null;
       const fitted = computeFitView(nextSize, state.viewportSize);
+      const nextDocs = {
+        ...state.docStates,
+        [state.image.path]: {
+          selection: nextSel,
+          rotation: nextRot,
+          flipH: nextFlipH,
+          flipV: nextFlipV,
+          dirty: true,
+        },
+      };
       return {
+        docStates: nextDocs,
         rotation: nextRot,
-        flipH: state.flipV,
-        flipV: state.flipH,
+        flipH: nextFlipH,
+        flipV: nextFlipV,
         selection: nextSel,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
@@ -396,11 +552,24 @@ export const useEditorStore = create<EditorState>((set) => ({
         state.image.height,
         state.rotation
       );
+      const nextFlipH = !state.flipH;
+      const nextSel = state.selection
+        ? flipRectHorizontal(state.selection, size.width)
+        : null;
+      const nextDocs = {
+        ...state.docStates,
+        [state.image.path]: {
+          selection: nextSel,
+          rotation: state.rotation,
+          flipH: nextFlipH,
+          flipV: state.flipV,
+          dirty: true,
+        },
+      };
       return {
-        flipH: !state.flipH,
-        selection: state.selection
-          ? flipRectHorizontal(state.selection, size.width)
-          : null,
+        docStates: nextDocs,
+        flipH: nextFlipH,
+        selection: nextSel,
       };
     }),
 
@@ -412,11 +581,24 @@ export const useEditorStore = create<EditorState>((set) => ({
         state.image.height,
         state.rotation
       );
+      const nextFlipV = !state.flipV;
+      const nextSel = state.selection
+        ? flipRectVertical(state.selection, size.height)
+        : null;
+      const nextDocs = {
+        ...state.docStates,
+        [state.image.path]: {
+          selection: nextSel,
+          rotation: state.rotation,
+          flipH: state.flipH,
+          flipV: nextFlipV,
+          dirty: true,
+        },
+      };
       return {
-        flipV: !state.flipV,
-        selection: state.selection
-          ? flipRectVertical(state.selection, size.height)
-          : null,
+        docStates: nextDocs,
+        flipV: nextFlipV,
+        selection: nextSel,
       };
     }),
 
@@ -474,7 +656,26 @@ export const useEditorStore = create<EditorState>((set) => ({
       return computeFitView(size, state.viewportSize);
     }),
 
-  setSelection: (selection) => set({ selection }),
+  setSelection: (selection) =>
+    set((state) => {
+      if (!state.image) return { selection };
+      const existing =
+        state.docStates[state.image.path] ?? createDefaultDocState();
+      const hasTransforms =
+        existing.rotation !== 0 || existing.flipH || existing.flipV;
+      const dirty = selection !== null ? true : hasTransforms;
+      return {
+        selection,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            ...existing,
+            selection,
+            dirty,
+          },
+        },
+      };
+    }),
 
   setKeepArea: (keepArea) => set({ keepArea }),
 

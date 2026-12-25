@@ -194,7 +194,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   } else if (activeTool === "sprite") {
     title = "Exportar Sprite Sheet";
     summaryLine = spritePreview && !spritePreview.error
-      ? `${effectiveSpriteFiles} arquivo(s) • células ${spritePreview.cellWidth} × ${spritePreview.cellHeight} px`
+      ? `${effectiveSpriteFiles} arquivo(s), células ${spritePreview.cellWidth} × ${spritePreview.cellHeight} px`
       : spritePreview?.error ?? "Grade inválida";
     outputPreview = `${sanitizedBase}/${sanitizedBase}_001.png`;
     canConfirm = Boolean(
@@ -270,7 +270,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   type="button"
                   className="btn-icon-square"
                   onClick={onPickOutputDir}
-                  title="Escolher pasta de destino"
+                  title="Escolher pasta"
                 >
                   <Folder size={14} />
                 </button>

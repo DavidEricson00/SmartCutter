@@ -597,7 +597,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
               Abrir imagem
             </button>
             <span className="empty-formats">
-              PNG, JPEG, WebP, BMP, TIFF ou GIF — o arquivo original nunca é alterado
+              PNG, JPEG, WebP, BMP, TIFF ou GIF. O arquivo original nunca é alterado.
             </span>
           </div>
         </div>

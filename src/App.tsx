@@ -1,9 +1,11 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { ImageCanvas } from "./canvas/ImageCanvas";
+import { ConfirmCloseModal } from "./panels/ConfirmCloseModal";
 import { ExportModal } from "./panels/ExportModal";
 import { MenuBar } from "./panels/MenuBar";
 import { StatusBar } from "./panels/StatusBar";
@@ -13,6 +15,7 @@ import { ToolRail } from "./panels/ToolRail";
 import {
   doesRectFitSize,
   ExportResult,
+  getDirtyImagePaths,
   ImageInfo,
   SpriteCellCount,
   TrimBounds,
@@ -73,6 +76,11 @@ function App() {
   const toast = useEditorStore((s) => s.toast);
 
   const addImages = useEditorStore((s) => s.addImages);
+  const selectImageIndex = useEditorStore((s) => s.selectImageIndex);
+  const removeImageAt = useEditorStore((s) => s.removeImageAt);
+  const requestCloseApp = useEditorStore((s) => s.requestCloseApp);
+  const clearPendingClose = useEditorStore((s) => s.clearPendingClose);
+  const markExported = useEditorStore((s) => s.markExported);
   const setOutputDir = useEditorStore((s) => s.setOutputDir);
   const setSelection = useEditorStore((s) => s.setSelection);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
@@ -85,6 +93,8 @@ function App() {
   const closeExportModal = useEditorStore((s) => s.closeExportModal);
   const setExporting = useEditorStore((s) => s.setExporting);
   const setToast = useEditorStore((s) => s.setToast);
+
+  const allowWindowCloseRef = useRef(false);
 
   // Auto-dismiss success toasts after 4.5s
   useEffect(() => {
@@ -236,7 +246,7 @@ function App() {
           setToast({
             kind: "warning",
             title: "Área carregada não cabe nesta imagem",
-            detail: `Área ${area.width}×${area.height} em (${area.x}, ${area.y}) — origem ${area.sourceWidth}×${area.sourceHeight}`,
+            detail: `Área ${area.width}×${area.height} em (${area.x}, ${area.y}). Origem: ${area.sourceWidth}×${area.sourceHeight}.`,
           });
           return;
         }
@@ -244,7 +254,7 @@ function App() {
       setToast({
         kind: "success",
         title: "Área carregada",
-        detail: `${area.width}×${area.height} em (${area.x}, ${area.y}) — origem ${area.sourceWidth}×${area.sourceHeight}`,
+        detail: `${area.width}×${area.height} em (${area.x}, ${area.y}). Origem: ${area.sourceWidth}×${area.sourceHeight}.`,
       });
     } catch (err) {
       setToast({
@@ -413,12 +423,18 @@ function App() {
               height: state.selection.height,
             },
           });
+          const skippedPaths = new Set(res.skipped.map((s) => s.sourcePath));
+          markExported(
+            state.images
+              .map((i) => i.path)
+              .filter((p) => !skippedPaths.has(p))
+          );
           closeExportModal();
           if (res.skipped.length > 0) {
             setToast({
               kind: "warning",
               title: `${res.exportedFiles.length} exportada(s), ${res.skipped.length} ignorada(s)`,
-              detail: res.skipped.map((s) => `${s.fileName}: ${s.reason}`).join(" • "),
+              detail: res.skipped.map((s) => `${s.fileName}: ${s.reason}`).join("; "),
             });
           } else {
             setToast({
@@ -454,12 +470,13 @@ function App() {
           });
           const folderName =
             res.outputSubfolder.split(/[/\\]/).pop() ?? res.outputSubfolder;
+          markExported([state.image.path]);
           closeExportModal();
           setToast({
             kind: "success",
             title: `${res.exportedCount} sprites salvos em ${folderName}/`,
             detail: `${res.cellWidth}×${res.cellHeight} px${
-              res.skippedCount > 0 ? ` • ${res.skippedCount} vazias ignoradas` : ""
+              res.skippedCount > 0 ? `, ${res.skippedCount} vazias ignoradas` : ""
             }`,
           });
           return;
@@ -480,6 +497,7 @@ function App() {
               saveJson: state.trim.saveJson,
             },
           });
+          markExported([state.image.path]);
           closeExportModal();
           setToast({
             kind: "success",
@@ -526,6 +544,7 @@ function App() {
             height: state.selection.height,
           },
         });
+        markExported([state.image.path]);
         closeExportModal();
         setToast({
           kind: "success",
@@ -542,8 +561,66 @@ function App() {
         setExporting(false);
       }
     },
-    [closeExportModal, openExportModal, setExporting, setToast]
+    [closeExportModal, markExported, openExportModal, setExporting, setToast]
   );
+
+  // Confirm before closing window if there are unexported changes
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let active = true;
+
+    getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (allowWindowCloseRef.current) return;
+        const canClose = requestCloseApp();
+        if (!canClose) {
+          event.preventDefault();
+        }
+      })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {
+        // Running outside Tauri window
+      });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [requestCloseApp]);
+
+  const handleExportBeforeClose = useCallback(() => {
+    const state = useEditorStore.getState();
+    const pending = state.pendingClose;
+    if (!pending) return;
+
+    if (pending.type === "image") {
+      selectImageIndex(pending.index);
+    } else {
+      const dirtyPaths = getDirtyImagePaths(state.images, state.docStates);
+      if (dirtyPaths.length > 0) {
+        const idx = state.images.findIndex((i) => i.path === dirtyPaths[0]);
+        if (idx >= 0) selectImageIndex(idx);
+      }
+    }
+    clearPendingClose();
+    openExportModal("active");
+  }, [clearPendingClose, openExportModal, selectImageIndex]);
+
+  const handleDiscardAndClose = useCallback(() => {
+    const pending = useEditorStore.getState().pendingClose;
+    if (!pending) return;
+
+    if (pending.type === "image") {
+      removeImageAt(pending.index);
+    } else {
+      clearPendingClose();
+      allowWindowCloseRef.current = true;
+      void getCurrentWindow().destroy();
+    }
+  }, [clearPendingClose, removeImageAt]);
 
   // Native Tauri drag-and-drop for opening one or more image files
   useEffect(() => {
@@ -639,6 +716,11 @@ function App() {
       <ExportModal
         onPickOutputDir={handlePickOutputDir}
         onConfirmExport={() => void executeExport()}
+      />
+
+      <ConfirmCloseModal
+        onExportBeforeClose={handleExportBeforeClose}
+        onDiscardAndClose={handleDiscardAndClose}
       />
 
       {toast && (
