@@ -1,21 +1,18 @@
+pub mod clipboard;
 pub mod export;
 pub mod formats;
 pub mod sprite;
 pub mod trim;
 
-use arboard::{Clipboard, ImageData};
+use clipboard::{AppClipboard, PasteClipboardResult};
 use export::{
     BatchCropResult, BatchItemsRecipe, CropArea, CropRecipe, ExportResult, ImagePreviewResult,
     LoadedAreaJson, MultiCropRecipe, MultiCropResult, SavedAreaJson,
 };
 use formats::ImageInfo;
-use image::{ImageFormat, RgbaImage};
 use sprite::{SpriteCountRequest, SpriteCountResult, SpriteExportResult, SpriteRecipe};
-use std::borrow::Cow;
-use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 use trim::{TrimBounds, TrimExportResult, TrimRecipe};
@@ -139,58 +136,37 @@ fn export_trim_png(recipe: TrimRecipe) -> Result<TrimExportResult, String> {
 }
 
 #[tauri::command]
-fn paste_clipboard_image() -> Result<ImageInfo, String> {
-    let mut clipboard =
-        Clipboard::new().map_err(|e| format!("Erro ao acessar área de transferência: {e}"))?;
-    let img_data = clipboard
-        .get_image()
-        .map_err(|_| "Nenhuma imagem encontrada na área de transferência.".to_string())?;
-
-    let w = img_data.width as u32;
-    let h = img_data.height as u32;
-    let rgba = RgbaImage::from_raw(w, h, img_data.bytes.into_owned())
-        .ok_or_else(|| "Dados de imagem inválidos na área de transferência.".to_string())?;
-
-    let temp_dir = std::env::temp_dir().join("smart-cutter-clipboard");
-    fs::create_dir_all(&temp_dir)
-        .map_err(|e| format!("Erro ao criar pasta temporária: {e}"))?;
-
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let file_path = temp_dir.join(format!("clipboard_{stamp}.png"));
-
-    rgba.save_with_format(&file_path, ImageFormat::Png)
-        .map_err(|e| format!("Erro ao salvar imagem colada: {e}"))?;
-
-    formats::inspect_image(&file_path)
+async fn paste_clipboard_image(
+    clipboard: tauri::State<'_, AppClipboard>,
+) -> Result<PasteClipboardResult, String> {
+    let cb = clipboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || clipboard::paste_clipboard_images(&cb))
+        .await
+        .map_err(|e| format!("Erro ao colar da área de transferência: {e}"))?
 }
 
 #[tauri::command]
-fn copy_crop_to_clipboard(
+async fn copy_crop_to_clipboard(
+    clipboard: tauri::State<'_, AppClipboard>,
     source_path: String,
     rotation: u16,
     flip_h: bool,
     flip_v: bool,
     area: CropArea,
 ) -> Result<(u32, u32), String> {
-    let img = formats::open_image_oriented(Path::new(&source_path))?;
-    let oriented = export::apply_lossless_transform(img, rotation, flip_h, flip_v)?;
-    let cropped = export::extract_rect_crop(&oriented, &area)?.to_rgba8();
-    let (w, h) = cropped.dimensions();
-
-    let mut clipboard =
-        Clipboard::new().map_err(|e| format!("Erro ao acessar área de transferência: {e}"))?;
-    clipboard
-        .set_image(ImageData {
-            width: w as usize,
-            height: h as usize,
-            bytes: Cow::Owned(cropped.into_raw()),
-        })
-        .map_err(|e| format!("Erro ao copiar imagem: {e}"))?;
-
-    Ok((w, h))
+    let cb = clipboard.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        clipboard::copy_crop_to_clipboard(
+            &cb,
+            Path::new(&source_path),
+            rotation,
+            flip_h,
+            flip_v,
+            &area,
+        )
+    })
+    .await
+    .map_err(|e| format!("Erro ao copiar imagem: {e}"))?
 }
 
 #[tauri::command]
@@ -206,6 +182,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(LaunchFiles(Mutex::new(initial_files)))
+        .manage(AppClipboard::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let files = extract_image_args(argv);
             if !files.is_empty() {
