@@ -10,7 +10,7 @@ import {
 import type Konva from "konva";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
-import { TransparencyBg } from "../store/preferences";
+import { resolveTheme, TransparencyBg } from "../store/preferences";
 import {
   doesRectFitSize,
   isAnyModalOpen,
@@ -140,6 +140,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
   const image = useEditorStore((s) => s.image);
   const transparencyBg = useEditorStore((s) => s.preferences.transparencyBg);
+  const themePref = useEditorStore((s) => s.preferences.theme);
+  const isLightTheme = resolveTheme(themePref) === "light";
   const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
@@ -700,7 +702,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                 y={0}
                 width={orientedSize.width}
                 height={orientedSize.height}
-                stroke="#4a4a4a"
+                stroke={isLightTheme ? "#9aa5b4" : "#4a4a4a"}
                 strokeWidth={1 / zoom}
                 listening={false}
                 perfectDrawEnabled={false}
