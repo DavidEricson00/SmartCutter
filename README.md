@@ -14,9 +14,8 @@
 
 ---
 
-<!-- [TODO: capture and add the main app screenshot at assets/screenshots/main-dark.png] -->
 <p align="center">
-  <img src="assets/screenshots/main-dark.png" alt="Smart Cutter main interface in dark theme" width="820" />
+  <img src="https://i.imgur.com/Gg61ThQ.png" alt="Smart Cutter main interface in dark theme" width="820" />
 </p>
 
 ## Why Smart Cutter?
