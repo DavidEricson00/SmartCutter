@@ -28,6 +28,7 @@ import {
 interface ExportModalProps {
   onPickOutputDir: () => void;
   onConfirmExport: () => void;
+  onCancelExport: () => void;
 }
 
 interface RustImagePreview {
@@ -39,6 +40,7 @@ interface RustImagePreview {
 export const ExportModal: React.FC<ExportModalProps> = ({
   onPickOutputDir,
   onConfirmExport,
+  onCancelExport,
 }) => {
   const t = useT();
   const isOpen = useEditorStore((s) => s.exportModalOpen);
@@ -59,6 +61,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outputName = useEditorStore((s) => s.outputName);
   const preferences = useEditorStore((s) => s.preferences);
   const isExporting = useEditorStore((s) => s.isExporting);
+  const exportProgress = useEditorStore((s) => s.exportProgress);
 
   const closeExportModal = useEditorStore((s) => s.closeExportModal);
   const setOutputName = useEditorStore((s) => s.setOutputName);
@@ -84,7 +87,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        closeExportModal();
+        if (isExporting) {
+          onCancelExport();
+        } else {
+          closeExportModal();
+        }
         return;
       }
       if (!isMultiArea) return;
@@ -100,7 +107,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [areas.length, closeExportModal, isMultiArea, isOpen]);
+  }, [areas.length, closeExportModal, isExporting, isMultiArea, isOpen, onCancelExport]);
 
   const orientedSize = image
     ? getOrientedSize(image.width, image.height, rotation)
@@ -397,7 +404,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={closeExportModal}>
+    <div
+      className="modal-backdrop"
+      onMouseDown={() => {
+        if (!isExporting) closeExportModal();
+      }}
+    >
       <div
         className="modal-dialog"
         role="dialog"
@@ -410,7 +422,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <button
             type="button"
             className="modal-close"
-            onClick={closeExportModal}
+            onClick={isExporting ? onCancelExport : closeExportModal}
+            disabled={Boolean(exportProgress?.cancelling)}
             aria-label={t("common.close")}
           >
             <X size={15} />
@@ -581,15 +594,64 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </div>
         </div>
 
+        {isExporting && (
+          <div className="export-progress-box" role="status" aria-live="polite">
+            <div className="export-progress-row">
+              <span className="export-progress-label">
+                {exportProgress?.cancelling
+                  ? t("export.cancelling")
+                  : exportProgress && exportProgress.total > 1
+                    ? t("export.progressCount", {
+                        current: Math.min(exportProgress.current, exportProgress.total),
+                        total: exportProgress.total,
+                      })
+                    : t("export.progressPreparing")}
+              </span>
+              {exportProgress && exportProgress.total > 1 && (
+                <span className="export-progress-pct">
+                  {Math.round(
+                    (Math.min(exportProgress.current, exportProgress.total) /
+                      exportProgress.total) *
+                      100
+                  )}
+                  %
+                </span>
+              )}
+            </div>
+            <div className="export-progress-track">
+              <div
+                className={`export-progress-fill${
+                  !exportProgress || exportProgress.total <= 1 ? " is-indeterminate" : ""
+                }`}
+                style={
+                  exportProgress && exportProgress.total > 1
+                    ? {
+                        width: `${Math.min(
+                          100,
+                          Math.round((exportProgress.current / exportProgress.total) * 100)
+                        )}%`,
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          </div>
+        )}
+
         <div className="modal-footer">
           <span className="modal-shortcut-hint">{t("export.quickHint")}</span>
           <div className="modal-footer-actions">
             <button
               type="button"
               className="btn-secondary-compact"
-              onClick={closeExportModal}
+              onClick={isExporting ? onCancelExport : closeExportModal}
+              disabled={Boolean(isExporting && exportProgress?.cancelling)}
             >
-              {t("common.cancel")}
+              {isExporting
+                ? exportProgress?.cancelling
+                  ? t("export.cancelling")
+                  : t("export.cancelExport")
+                : t("common.cancel")}
             </button>
             <button
               type="button"

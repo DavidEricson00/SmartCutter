@@ -52,6 +52,7 @@ interface SpriteExportResult {
   rows: number;
   cellWidth: number;
   cellHeight: number;
+  cancelled?: boolean;
 }
 
 interface TrimExportResult {
@@ -70,11 +71,13 @@ interface BatchCropSkipped {
 interface BatchCropResult {
   exportedFiles: string[];
   skipped: BatchCropSkipped[];
+  cancelled?: boolean;
 }
 
 interface MultiCropResult {
   exportedFiles: string[];
   skipped: string[];
+  cancelled?: boolean;
 }
 
 interface LoadedAreaJson {
@@ -132,8 +135,68 @@ function App() {
   const setTrimPreviewLoading = useEditorStore((s) => s.setTrimPreviewLoading);
   const openExportModal = useEditorStore((s) => s.openExportModal);
   const closeExportModal = useEditorStore((s) => s.closeExportModal);
+  const isExporting = useEditorStore((s) => s.isExporting);
+  const exportModalOpen = useEditorStore((s) => s.exportModalOpen);
+  const exportProgress = useEditorStore((s) => s.exportProgress);
   const setExporting = useEditorStore((s) => s.setExporting);
+  const setExportProgress = useEditorStore((s) => s.setExportProgress);
   const setToast = useEditorStore((s) => s.setToast);
+
+  // Listen to real-time export progress emitted by Rust worker threads
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    listen<{ current: number; total: number; exported: number }>(
+      "export-progress",
+      (event) => {
+        const prev = useEditorStore.getState().exportProgress;
+        setExportProgress({
+          current: event.payload.current,
+          total: event.payload.total,
+          exported: event.payload.exported,
+          cancelling: prev?.cancelling ?? false,
+        });
+      }
+    )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [setExportProgress]);
+
+  const handleCancelExport = useCallback(() => {
+    const prev = useEditorStore.getState().exportProgress;
+    setExportProgress({
+      current: prev?.current ?? 0,
+      total: prev?.total ?? 1,
+      exported: prev?.exported ?? 0,
+      cancelling: true,
+    });
+    void invoke("cancel_export").catch(() => {});
+  }, [setExportProgress]);
+
+  const showCancelledToast = useCallback(
+    (exportedCount: number) => {
+      if (exportedCount > 0) {
+        setToast({
+          kind: "warning",
+          title: tr("toast.exportCancelledSome", { count: exportedCount }),
+        });
+      } else {
+        setToast({
+          kind: "warning",
+          title: tr("toast.exportCancelledNone"),
+          detail: tr("toast.exportCancelledNoneDetail"),
+        });
+      }
+    },
+    [setToast]
+  );
 
   const allowWindowCloseRef = useRef(false);
   const workspaceRef = useRef<HTMLElement>(null);
@@ -755,6 +818,7 @@ function App() {
 
       try {
         setExporting(true);
+        setExportProgress({ current: 0, total: 1, exported: 0 });
 
         if (mode === "batch") {
           if (!state.selection || state.images.length === 0) {
@@ -764,6 +828,11 @@ function App() {
             });
             return;
           }
+          setExportProgress({
+            current: 0,
+            total: state.images.length,
+            exported: 0,
+          });
           const res = await invoke<BatchCropResult>("export_batch_items_png", {
             recipe: {
               outputDir: effectiveDir,
@@ -787,6 +856,11 @@ function App() {
               }),
             },
           });
+          if (res.cancelled) {
+            closeExportModal();
+            showCancelledToast(res.exportedFiles.length);
+            return;
+          }
           const skippedPaths = new Set(res.skipped.map((s) => s.sourcePath));
           markExported(
             state.images
@@ -842,6 +916,11 @@ function App() {
               ...formatArgs,
             },
           });
+          if (res.cancelled) {
+            closeExportModal();
+            showCancelledToast(res.exportedCount);
+            return;
+          }
           const folderName =
             res.outputSubfolder.split(/[/\\]/).pop() ?? res.outputSubfolder;
           markExported([state.image.path]);
@@ -912,6 +991,11 @@ function App() {
 
         // Multi-area crop (2+ numbered areas)
         if (state.image && state.areas.length > 1) {
+          setExportProgress({
+            current: 0,
+            total: state.areas.length,
+            exported: 0,
+          });
           const res = await invoke<MultiCropResult>("export_multi_crop_png", {
             recipe: {
               sourcePath: state.image.path,
@@ -924,6 +1008,11 @@ function App() {
               ...formatArgs,
             },
           });
+          if (res.cancelled) {
+            closeExportModal();
+            showCancelledToast(res.exportedFiles.length);
+            return;
+          }
           markExported([state.image.path]);
           setLastCropAction({
             kind: "rect",
@@ -1022,13 +1111,19 @@ function App() {
           }
         }
       } catch (err) {
-        setToast({
-          kind: "error",
-          title: tr("toast.exportErr"),
-          detail: String(err),
-        });
+        if (String(err).includes("CANCELLED")) {
+          closeExportModal();
+          showCancelledToast(0);
+        } else {
+          setToast({
+            kind: "error",
+            title: tr("toast.exportErr"),
+            detail: String(err),
+          });
+        }
       } finally {
         setExporting(false);
+        setExportProgress(null);
       }
     },
     [
@@ -1038,9 +1133,11 @@ function App() {
       markExported,
       maybeOpenExportFolder,
       openExportModal,
+      setExportProgress,
       setExporting,
       setLastCropAction,
       setToast,
+      showCancelledToast,
     ]
   );
 
@@ -1063,6 +1160,7 @@ function App() {
       }
       try {
         setExporting(true);
+        setExportProgress({ current: 0, total: items.length, exported: 0 });
         const res = await invoke<BatchCropResult>("export_batch_items_png", {
           recipe: {
             outputDir: effectiveDir,
@@ -1088,6 +1186,10 @@ function App() {
             }),
           },
         });
+        if (res.cancelled) {
+          showCancelledToast(res.exportedFiles.length);
+          return;
+        }
         const skippedPaths = new Set(res.skipped.map((s) => s.sourcePath));
         markExported(
           items.map((i) => i.sourcePath).filter((p) => !skippedPaths.has(p))
@@ -1121,9 +1223,18 @@ function App() {
         });
       } finally {
         setExporting(false);
+        setExportProgress(null);
       }
     },
-    [markExported, maybeOpenExportFolder, openExportModal, setExporting, setToast]
+    [
+      markExported,
+      maybeOpenExportFolder,
+      openExportModal,
+      setExportProgress,
+      setExporting,
+      setToast,
+      showCancelledToast,
+    ]
   );
 
   const handleApplySavedArea = useCallback(
@@ -1565,6 +1676,7 @@ function App() {
       <ExportModal
         onPickOutputDir={handlePickOutputDir}
         onConfirmExport={() => void executeExport()}
+        onCancelExport={handleCancelExport}
       />
 
       <ConfirmCloseModal
@@ -1583,6 +1695,50 @@ function App() {
       <SizeMismatchModal onResolve={handleResolveSizeMismatch} />
       <PreferencesModal />
       <ShortcutsModal />
+
+      {isExporting && !exportModalOpen && (
+        <div className="export-progress-toast" role="status" aria-live="polite">
+          <div className="export-progress-row">
+            <span className="export-progress-label">
+              {exportProgress?.cancelling
+                ? tr("export.cancelling")
+                : exportProgress && exportProgress.total > 1
+                  ? tr("export.progressCount", {
+                      current: Math.min(exportProgress.current, exportProgress.total),
+                      total: exportProgress.total,
+                    })
+                  : tr("export.progressPreparing")}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary-compact"
+              onClick={handleCancelExport}
+              disabled={Boolean(exportProgress?.cancelling)}
+            >
+              {exportProgress?.cancelling
+                ? tr("export.cancelling")
+                : tr("export.cancelExport")}
+            </button>
+          </div>
+          <div className="export-progress-track">
+            <div
+              className={`export-progress-fill${
+                !exportProgress || exportProgress.total <= 1 ? " is-indeterminate" : ""
+              }`}
+              style={
+                exportProgress && exportProgress.total > 1
+                  ? {
+                      width: `${Math.min(
+                        100,
+                        Math.round((exportProgress.current / exportProgress.total) * 100)
+                      )}%`,
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className={`toast is-${toast.kind}`} role="status">

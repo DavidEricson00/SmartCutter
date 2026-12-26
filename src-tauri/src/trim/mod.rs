@@ -1,11 +1,13 @@
 use crate::export::{
-    apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format, OutputFormat,
+    apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format_cancellable,
+    OutputFormat, EXPORT_CANCELLED_ERR,
 };
 use crate::formats::open_image_oriented;
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +176,17 @@ pub fn preview_trim_bounds(
 }
 
 pub fn export_trim_png(recipe: &TrimRecipe) -> Result<TrimExportResult, String> {
+    let never = AtomicBool::new(false);
+    export_trim_png_with_control(recipe, &never)
+}
+
+pub fn export_trim_png_with_control(
+    recipe: &TrimRecipe,
+    cancel: &AtomicBool,
+) -> Result<TrimExportResult, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(EXPORT_CANCELLED_ERR.to_string());
+    }
     let source_path = Path::new(&recipe.source_path);
     let output_dir = Path::new(&recipe.output_dir);
     if !output_dir.exists() || !output_dir.is_dir() {
@@ -215,7 +228,13 @@ pub fn export_trim_png(recipe: &TrimRecipe) -> Result<TrimExportResult, String> 
         recipe.output_format.extension(),
         Some(source_path),
     );
-    save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)?;
+    save_image_in_format_cancellable(
+        &cropped,
+        &out_path,
+        recipe.output_format,
+        recipe.jpeg_quality,
+        cancel,
+    )?;
 
     let file_name = out_path
         .file_name()

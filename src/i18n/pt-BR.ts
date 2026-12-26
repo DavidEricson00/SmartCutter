@@ -67,8 +67,8 @@ export const ptBR = {
   "options.deleteAreaTitle": "Excluir área (Delete)",
   "options.areaOutOfBounds": "Área não cabe",
   "options.areaOutOfBoundsTitle": "Área fora da imagem",
-  "options.exportAll": "Exportar em todas ({count})",
-  "options.exportAllTitle": "Exportar em todas",
+  "options.exportAll": "Exportar mesma área ({count})",
+  "options.exportAllTitle": "Exportar a mesma área em todas as imagens abertas",
 
   "options.sprite.modeAria": "Modo de divisão",
   "options.sprite.cell": "Célula",
@@ -160,7 +160,7 @@ export const ptBR = {
 
   // Export modal
   "export.titleDefault": "Exportar imagem",
-  "export.titleBatch": "Exportar em todas ({count} imagens)",
+  "export.titleBatch": "Exportar mesma área em todas ({count} imagens)",
   "export.titleSprite": "Exportar Sprite Sheet",
   "export.titleTrim": "Exportar Menor Área",
   "export.titleMulti": "Exportar {count} recortes",
@@ -193,6 +193,10 @@ export const ptBR = {
   "export.batchSkippedWarn": "{count} imagem(ns) serão ignoradas por serem menores que a área: {files}.",
   "export.spriteRemainderWarn": "A imagem não divide exatamente (sobra {x}×{y} px).",
   "export.quickHint": "Ctrl+Shift+E exporta direto com as últimas opções",
+  "export.progressCount": "Exportando {current} de {total}...",
+  "export.progressPreparing": "Exportando...",
+  "export.cancelling": "Cancelando...",
+  "export.cancelExport": "Cancelar",
 
   // Saved areas modal
   "savedAreas.title": "Áreas salvas",
@@ -371,6 +375,9 @@ export const ptBR = {
   "toast.outOfBoundsTitle": "Área fora dos limites da imagem",
   "toast.outOfBoundsDetail": "Imagem {iw}×{ih}, área {aw}×{ah} em ({ax}, {ay})",
   "toast.exportErr": "Erro ao exportar",
+  "toast.exportCancelledNone": "Exportação cancelada",
+  "toast.exportCancelledNoneDetail": "Nenhum arquivo foi exportado",
+  "toast.exportCancelledSome": "Exportação cancelada ({count} arquivo(s) já exportado(s))",
   "toast.batchErr": "Erro ao exportar lote",
   "toast.batchSavedApplied": "{count} arquivos exportados",
   "toast.batchSavedAppliedDetail": "Área salva aplicada em todas",

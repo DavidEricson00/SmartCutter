@@ -69,8 +69,8 @@ export const en: Record<TranslationKey, string> = {
   "options.deleteAreaTitle": "Delete area (Delete)",
   "options.areaOutOfBounds": "Area out of bounds",
   "options.areaOutOfBoundsTitle": "Area exceeds image bounds",
-  "options.exportAll": "Export all ({count})",
-  "options.exportAllTitle": "Export all open images",
+  "options.exportAll": "Export same area on all ({count})",
+  "options.exportAllTitle": "Export the same area on all open images",
 
   "options.sprite.modeAria": "Split mode",
   "options.sprite.cell": "Cell",
@@ -162,7 +162,7 @@ export const en: Record<TranslationKey, string> = {
 
   // Export modal
   "export.titleDefault": "Export image",
-  "export.titleBatch": "Export all ({count} images)",
+  "export.titleBatch": "Export same area on all ({count} images)",
   "export.titleSprite": "Export Sprite Sheet",
   "export.titleTrim": "Export Tight Trim",
   "export.titleMulti": "Export {count} crops",
@@ -195,6 +195,10 @@ export const en: Record<TranslationKey, string> = {
   "export.batchSkippedWarn": "{count} image(s) will be skipped because they are smaller than the area: {files}.",
   "export.spriteRemainderWarn": "Image is not evenly divisible (remainder {x}×{y} px).",
   "export.quickHint": "Ctrl+Shift+E exports directly with the last options",
+  "export.progressCount": "Exporting {current} of {total}...",
+  "export.progressPreparing": "Exporting...",
+  "export.cancelling": "Cancelling...",
+  "export.cancelExport": "Cancel",
 
   // Saved areas modal
   "savedAreas.title": "Saved areas",
@@ -373,6 +377,9 @@ export const en: Record<TranslationKey, string> = {
   "toast.outOfBoundsTitle": "Area exceeds image bounds",
   "toast.outOfBoundsDetail": "Image {iw}×{ih}, area {aw}×{ah} at ({ax}, {ay})",
   "toast.exportErr": "Export failed",
+  "toast.exportCancelledNone": "Export cancelled",
+  "toast.exportCancelledNoneDetail": "No files were exported",
+  "toast.exportCancelledSome": "Export cancelled ({count} file(s) already exported)",
   "toast.batchErr": "Batch export failed",
   "toast.batchSavedApplied": "{count} files exported",
   "toast.batchSavedAppliedDetail": "Saved area applied to all",
