@@ -10,14 +10,27 @@ use export::{
     LoadedAreaJson, MultiCropRecipe, MultiCropResult, SavedAreaJson,
 };
 use formats::ImageInfo;
+use serde::Serialize;
 use sprite::{SpriteCountRequest, SpriteCountResult, SpriteExportResult, SpriteRecipe};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 use tauri_plugin_opener::OpenerExt;
 use trim::{TrimBounds, TrimExportResult, TrimRecipe};
 
 struct LaunchFiles(Mutex<Vec<String>>);
+
+#[derive(Clone, Default)]
+struct ExportCancelState(Arc<AtomicBool>);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportProgressEvent {
+    current: usize,
+    total: usize,
+    exported: usize,
+}
 
 fn extract_image_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
     args.into_iter()
@@ -39,18 +52,92 @@ fn inspect_image(path: String) -> Result<ImageInfo, String> {
 }
 
 #[tauri::command]
-fn export_crop_png(recipe: CropRecipe) -> Result<ExportResult, String> {
-    export::crop_and_export_png(&recipe)
+fn cancel_export(cancel_state: tauri::State<'_, ExportCancelState>) {
+    cancel_state.0.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command]
-fn export_multi_crop_png(recipe: MultiCropRecipe) -> Result<MultiCropResult, String> {
-    export::export_multi_crop_png(&recipe)
+async fn export_crop_png(
+    app: tauri::AppHandle,
+    cancel_state: tauri::State<'_, ExportCancelState>,
+    recipe: CropRecipe,
+) -> Result<ExportResult, String> {
+    let cancel = cancel_state.0.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let _ = app.emit(
+        "export-progress",
+        ExportProgressEvent {
+            current: 0,
+            total: 1,
+            exported: 0,
+        },
+    );
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        export::crop_and_export_png_with_control(&recipe, &cancel)
+    })
+    .await
+    .map_err(|e| format!("Erro ao exportar recorte: {e}"))?;
+    if res.is_ok() {
+        let _ = app.emit(
+            "export-progress",
+            ExportProgressEvent {
+                current: 1,
+                total: 1,
+                exported: 1,
+            },
+        );
+    }
+    res
 }
 
 #[tauri::command]
-fn export_batch_items_png(recipe: BatchItemsRecipe) -> Result<BatchCropResult, String> {
-    export::export_batch_items_png(&recipe)
+async fn export_multi_crop_png(
+    app: tauri::AppHandle,
+    cancel_state: tauri::State<'_, ExportCancelState>,
+    recipe: MultiCropRecipe,
+) -> Result<MultiCropResult, String> {
+    let cancel = cancel_state.0.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        export::export_multi_crop_png_with_control(&recipe, &cancel, |current, total, exported| {
+            let _ = app_handle.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    current,
+                    total,
+                    exported,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|e| format!("Erro ao exportar recortes: {e}"))?
+}
+
+#[tauri::command]
+async fn export_batch_items_png(
+    app: tauri::AppHandle,
+    cancel_state: tauri::State<'_, ExportCancelState>,
+    recipe: BatchItemsRecipe,
+) -> Result<BatchCropResult, String> {
+    let cancel = cancel_state.0.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        export::export_batch_items_png_with_control(&recipe, &cancel, |current, total, exported| {
+            let _ = app_handle.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    current,
+                    total,
+                    exported,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|e| format!("Erro ao exportar lote: {e}"))?
 }
 
 #[tauri::command]
@@ -76,14 +163,32 @@ async fn count_sprite_cells(request: SpriteCountRequest) -> Result<SpriteCountRe
 }
 
 #[tauri::command]
-async fn export_sprite_sheet(recipe: SpriteRecipe) -> Result<SpriteExportResult, String> {
-    tauri::async_runtime::spawn_blocking(move || sprite::export_sprite_sheet(&recipe))
-        .await
-        .map_err(|e| format!("Erro ao exportar grade de sprites: {e}"))?
+async fn export_sprite_sheet(
+    app: tauri::AppHandle,
+    cancel_state: tauri::State<'_, ExportCancelState>,
+    recipe: SpriteRecipe,
+) -> Result<SpriteExportResult, String> {
+    let cancel = cancel_state.0.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        sprite::export_sprite_sheet_with_control(&recipe, &cancel, |current, total, exported| {
+            let _ = app_handle.emit(
+                "export-progress",
+                ExportProgressEvent {
+                    current,
+                    total,
+                    exported,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|e| format!("Erro ao exportar grade de sprites: {e}"))?
 }
 
 #[tauri::command]
-fn compute_trim_bounds(
+async fn compute_trim_bounds(
     source_path: String,
     rotation: u16,
     flip_h: bool,
@@ -91,14 +196,18 @@ fn compute_trim_bounds(
     alpha_threshold: u8,
     margin: u32,
 ) -> Result<Option<TrimBounds>, String> {
-    trim::preview_trim_bounds(
-        Path::new(&source_path),
-        rotation,
-        flip_h,
-        flip_v,
-        alpha_threshold,
-        margin,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        trim::preview_trim_bounds(
+            Path::new(&source_path),
+            rotation,
+            flip_h,
+            flip_v,
+            alpha_threshold,
+            margin,
+        )
+    })
+    .await
+    .map_err(|e| format!("Erro ao calcular menor área: {e}"))?
 }
 
 #[tauri::command]
@@ -131,8 +240,37 @@ async fn preview_crop_area(
 }
 
 #[tauri::command]
-fn export_trim_png(recipe: TrimRecipe) -> Result<TrimExportResult, String> {
-    trim::export_trim_png(&recipe)
+async fn export_trim_png(
+    app: tauri::AppHandle,
+    cancel_state: tauri::State<'_, ExportCancelState>,
+    recipe: TrimRecipe,
+) -> Result<TrimExportResult, String> {
+    let cancel = cancel_state.0.clone();
+    cancel.store(false, Ordering::SeqCst);
+    let _ = app.emit(
+        "export-progress",
+        ExportProgressEvent {
+            current: 0,
+            total: 1,
+            exported: 0,
+        },
+    );
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        trim::export_trim_png_with_control(&recipe, &cancel)
+    })
+    .await
+    .map_err(|e| format!("Erro ao exportar menor área: {e}"))?;
+    if res.is_ok() {
+        let _ = app.emit(
+            "export-progress",
+            ExportProgressEvent {
+                current: 1,
+                total: 1,
+                exported: 1,
+            },
+        );
+    }
+    res
 }
 
 #[tauri::command]
@@ -183,6 +321,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(LaunchFiles(Mutex::new(initial_files)))
         .manage(AppClipboard::default())
+        .manage(ExportCancelState::default())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let files = extract_image_args(argv);
             if !files.is_empty() {
@@ -198,6 +337,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_launch_files,
             inspect_image,
+            cancel_export,
             export_crop_png,
             export_multi_crop_png,
             export_batch_items_png,

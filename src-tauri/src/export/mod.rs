@@ -6,8 +6,12 @@ use image::codecs::webp::WebPEncoder;
 use image::{ColorType, DynamicImage, ImageFormat, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{BufWriter, Cursor};
-use std::path::Path;
+use std::io::{BufWriter, Cursor, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const EXPORT_CANCELLED_ERR: &str = "CANCELLED";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,20 +36,41 @@ pub fn default_jpeg_quality() -> u8 {
     90
 }
 
-pub fn save_image_in_format(
+fn make_atomic_temp_path(out_path: &Path) -> PathBuf {
+    let parent = out_path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = out_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("output");
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    parent.join(format!(".smartcutter_tmp_{pid}_{nanos}_{file_name}"))
+}
+
+fn write_image_direct(
     img: &DynamicImage,
-    out_path: &Path,
+    target_path: &Path,
     format: OutputFormat,
     jpeg_quality: u8,
 ) -> Result<(), String> {
     match format {
-        OutputFormat::Png => img
-            .save_with_format(out_path, ImageFormat::Png)
-            .map_err(|e| format!("Erro ao salvar PNG: {e}")),
+        OutputFormat::Png => {
+            let file = File::create(target_path)
+                .map_err(|e| format!("Erro ao criar arquivo PNG: {e}"))?;
+            let mut writer = BufWriter::new(file);
+            img.write_to(&mut writer, ImageFormat::Png)
+                .map_err(|e| format!("Erro ao salvar PNG: {e}"))?;
+            writer
+                .flush()
+                .map_err(|e| format!("Erro ao gravar PNG: {e}"))
+        }
         OutputFormat::Webp => {
             let rgba = img.to_rgba8();
             let (w, h) = rgba.dimensions();
-            let file = File::create(out_path)
+            let file = File::create(target_path)
                 .map_err(|e| format!("Erro ao criar arquivo WebP: {e}"))?;
             let writer = BufWriter::new(file);
             let encoder = WebPEncoder::new_lossless(writer);
@@ -68,16 +93,57 @@ pub fn save_image_in_format(
                     rgb.put_pixel(x, y, Rgb([r, g, b]));
                 }
             }
-            let file = File::create(out_path)
+            let file = File::create(target_path)
                 .map_err(|e| format!("Erro ao criar arquivo JPEG: {e}"))?;
             let mut writer = BufWriter::new(file);
             let quality = jpeg_quality.clamp(1, 100);
             let mut encoder = JpegEncoder::new_with_quality(&mut writer, quality);
             encoder
                 .encode(&rgb, w, h, ColorType::Rgb8.into())
-                .map_err(|e| format!("Erro ao salvar JPEG: {e}"))
+                .map_err(|e| format!("Erro ao salvar JPEG: {e}"))?;
+            writer
+                .flush()
+                .map_err(|e| format!("Erro ao gravar JPEG: {e}"))
         }
     }
+}
+
+/// Atomically writes an image via a temporary sibling file + rename, removing the temp
+/// file on error or cancellation so no half-written file is ever left at `out_path`.
+pub fn save_image_in_format_cancellable(
+    img: &DynamicImage,
+    out_path: &Path,
+    format: OutputFormat,
+    jpeg_quality: u8,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(EXPORT_CANCELLED_ERR.to_string());
+    }
+    let tmp_path = make_atomic_temp_path(out_path);
+    if let Err(err) = write_image_direct(img, &tmp_path, format, jpeg_quality) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(EXPORT_CANCELLED_ERR.to_string());
+    }
+    if let Err(e) = fs::rename(&tmp_path, out_path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Erro ao finalizar arquivo: {e}"));
+    }
+    Ok(())
+}
+
+pub fn save_image_in_format(
+    img: &DynamicImage,
+    out_path: &Path,
+    format: OutputFormat,
+    jpeg_quality: u8,
+) -> Result<(), String> {
+    let never = AtomicBool::new(false);
+    save_image_in_format_cancellable(img, out_path, format, jpeg_quality, &never)
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -202,6 +268,7 @@ pub struct BatchCropSkipped {
 pub struct BatchCropResult {
     pub exported_files: Vec<String>,
     pub skipped: Vec<BatchCropSkipped>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -230,6 +297,7 @@ pub struct MultiCropRecipe {
 pub struct MultiCropResult {
     pub exported_files: Vec<String>,
     pub skipped: Vec<String>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -398,6 +466,18 @@ pub fn encode_rgba_png_base64(img: &RgbaImage) -> Result<String, String> {
 }
 
 pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult, String> {
+    let never = AtomicBool::new(false);
+    export_multi_crop_png_with_control(recipe, &never, |_, _, _| {})
+}
+
+pub fn export_multi_crop_png_with_control<F>(
+    recipe: &MultiCropRecipe,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<MultiCropResult, String>
+where
+    F: FnMut(usize, usize, usize),
+{
     if recipe.areas.is_empty() {
         return Err("Nenhuma área informada para exportação.".to_string());
     }
@@ -414,6 +494,17 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
             "Pasta de destino inválida: {}",
             output_dir.display()
         ));
+    }
+
+    let total = recipe.areas.len();
+    on_progress(0, total, 0);
+
+    if cancel.load(Ordering::SeqCst) {
+        return Ok(MultiCropResult {
+            exported_files: Vec::new(),
+            skipped: Vec::new(),
+            cancelled: true,
+        });
     }
 
     let img = open_image_oriented(source_path)?;
@@ -434,11 +525,17 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
 
     let mut exported_files = Vec::new();
     let mut skipped = Vec::new();
+    let mut cancelled = false;
 
     for (idx, area) in recipe.areas.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
         let num = idx + 1;
         if area.width == 0 || area.height == 0 {
             skipped.push(format!("Área #{num}: tamanho inválido"));
+            on_progress(num, total, exported_files.len());
             continue;
         }
         let end_x = area.x.saturating_add(area.width);
@@ -447,6 +544,7 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
             skipped.push(format!(
                 "Área #{num}: ultrapassa os limites da imagem ({img_w}×{img_h})"
             ));
+            on_progress(num, total, exported_files.len());
             continue;
         }
 
@@ -454,6 +552,7 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
             Ok(img) => img,
             Err(reason) => {
                 skipped.push(format!("Área #{num}: {reason}"));
+                on_progress(num, total, exported_files.len());
                 continue;
             }
         };
@@ -472,18 +571,45 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
             recipe.output_format.extension(),
             Some(source_path),
         );
-        save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)
-            .map_err(|e| format!("Área #{num}: {e}"))?;
-        exported_files.push(out_path.to_string_lossy().to_string());
+        match save_image_in_format_cancellable(
+            &cropped,
+            &out_path,
+            recipe.output_format,
+            recipe.jpeg_quality,
+            cancel,
+        ) {
+            Ok(()) => {
+                exported_files.push(out_path.to_string_lossy().to_string());
+                on_progress(num, total, exported_files.len());
+            }
+            Err(e) if e == EXPORT_CANCELLED_ERR => {
+                cancelled = true;
+                break;
+            }
+            Err(e) => return Err(format!("Área #{num}: {e}")),
+        }
     }
 
     Ok(MultiCropResult {
         exported_files,
         skipped,
+        cancelled,
     })
 }
 
 pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResult, String> {
+    let never = AtomicBool::new(false);
+    export_batch_items_png_with_control(recipe, &never, |_, _, _| {})
+}
+
+pub fn export_batch_items_png_with_control<F>(
+    recipe: &BatchItemsRecipe,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<BatchCropResult, String>
+where
+    F: FnMut(usize, usize, usize),
+{
     if recipe.items.is_empty() {
         return Err("Nenhuma imagem informada para exportação em lote.".to_string());
     }
@@ -495,11 +621,20 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
         ));
     }
 
+    let total = recipe.items.len();
+    on_progress(0, total, 0);
+
     let mut exported_files = Vec::new();
     let mut skipped = Vec::new();
+    let mut cancelled = false;
 
     let is_multi_batch = recipe.items.len() > 1;
     for (batch_pos, item) in recipe.items.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        let step_num = batch_pos + 1;
         let src_path = Path::new(&item.source_path);
         let file_name = src_path
             .file_name()
@@ -513,6 +648,7 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
                 file_name,
                 reason: "Área com largura ou altura zero".to_string(),
             });
+            on_progress(step_num, total, exported_files.len());
             continue;
         }
 
@@ -531,6 +667,7 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
                     file_name,
                     reason,
                 });
+                on_progress(step_num, total, exported_files.len());
                 continue;
             }
         };
@@ -551,6 +688,7 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
                     item.y
                 ),
             });
+            on_progress(step_num, total, exported_files.len());
             continue;
         }
 
@@ -568,6 +706,7 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
                     file_name,
                     reason,
                 });
+                on_progress(step_num, total, exported_files.len());
                 continue;
             }
         };
@@ -593,25 +732,36 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             recipe.output_format.extension(),
             Some(src_path),
         );
-        if let Err(e) = save_image_in_format(
+        match save_image_in_format_cancellable(
             &cropped,
             &out_path,
             recipe.output_format,
             recipe.jpeg_quality,
+            cancel,
         ) {
-            skipped.push(BatchCropSkipped {
-                source_path: item.source_path.clone(),
-                file_name,
-                reason: e,
-            });
-            continue;
+            Ok(()) => {
+                exported_files.push(out_path.to_string_lossy().to_string());
+                on_progress(step_num, total, exported_files.len());
+            }
+            Err(e) if e == EXPORT_CANCELLED_ERR => {
+                cancelled = true;
+                break;
+            }
+            Err(e) => {
+                skipped.push(BatchCropSkipped {
+                    source_path: item.source_path.clone(),
+                    file_name,
+                    reason: e,
+                });
+                on_progress(step_num, total, exported_files.len());
+            }
         }
-        exported_files.push(out_path.to_string_lossy().to_string());
     }
 
     Ok(BatchCropResult {
         exported_files,
         skipped,
+        cancelled,
     })
 }
 
@@ -669,6 +819,17 @@ pub fn extract_rect_crop(oriented: &DynamicImage, area: &CropArea) -> Result<Dyn
 }
 
 pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> {
+    let never = AtomicBool::new(false);
+    crop_and_export_png_with_control(recipe, &never)
+}
+
+pub fn crop_and_export_png_with_control(
+    recipe: &CropRecipe,
+    cancel: &AtomicBool,
+) -> Result<ExportResult, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(EXPORT_CANCELLED_ERR.to_string());
+    }
     if recipe.width == 0 || recipe.height == 0 {
         return Err("A área de corte precisa ter largura e altura maiores que zero.".to_string());
     }
@@ -726,7 +887,13 @@ pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> 
         Some(source_path),
     );
 
-    save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)?;
+    save_image_in_format_cancellable(
+        &cropped,
+        &out_path,
+        recipe.output_format,
+        recipe.jpeg_quality,
+        cancel,
+    )?;
 
     let file_name = out_path
         .file_name()
@@ -1323,5 +1490,106 @@ mod tests {
         assert_eq!(jpg_res.file_name, "Heroi_foto.jpg");
         let jpg_img = image::open(&jpg_res.output_path).unwrap().to_rgba8();
         assert_eq!(jpg_img.dimensions(), (10, 8));
+    }
+
+    #[test]
+    fn cancelling_batch_stops_cleanly_without_partial_files_and_reports_exported_count() {
+        let dir = tempdir().unwrap();
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let mut items = Vec::new();
+        for i in 0..5u32 {
+            let p = dir.path().join(format!("img_{i}.png"));
+            RgbaImage::from_pixel(20, 20, Rgba([i as u8 * 40, 100, 200, 255]))
+                .save(&p)
+                .unwrap();
+            items.push(BatchCropItem {
+                source_path: p.to_string_lossy().to_string(),
+                x: 2,
+                y: 2,
+                width: 10,
+                height: 10,
+                area_index: None,
+                rotation: None,
+                flip_h: None,
+                flip_v: None,
+            });
+        }
+
+        let recipe = BatchItemsRecipe {
+            items,
+            output_dir: out_dir.to_string_lossy().to_string(),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
+        };
+
+        let cancel = AtomicBool::new(false);
+        let res = export_batch_items_png_with_control(&recipe, &cancel, |_cur, _tot, exported| {
+            if exported >= 2 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap();
+
+        assert!(res.cancelled);
+        assert_eq!(res.exported_files.len(), 2);
+
+        let entries: Vec<_> = fs::read_dir(&out_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|name| !name.starts_with(".smartcutter_tmp_")));
+        for path in &res.exported_files {
+            let opened = image::open(path).unwrap().to_rgba8();
+            assert_eq!(opened.dimensions(), (10, 10));
+        }
+    }
+
+    #[test]
+    fn cancelling_multi_crop_stops_cleanly_without_partial_files() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("multi.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        RgbaImage::from_pixel(40, 40, Rgba([50, 120, 210, 255]))
+            .save(&src)
+            .unwrap();
+
+        let recipe = MultiCropRecipe {
+            source_path: src.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            output_name: Some("parte".to_string()),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            areas: vec![
+                CropArea { x: 0, y: 0, width: 10, height: 10 },
+                CropArea { x: 10, y: 0, width: 10, height: 10 },
+                CropArea { x: 20, y: 0, width: 10, height: 10 },
+                CropArea { x: 30, y: 0, width: 10, height: 10 },
+            ],
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
+        };
+
+        let cancel = AtomicBool::new(false);
+        let res = export_multi_crop_png_with_control(&recipe, &cancel, |_cur, _tot, exported| {
+            if exported >= 2 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap();
+
+        assert!(res.cancelled);
+        assert_eq!(res.exported_files.len(), 2);
+        let entries: Vec<_> = fs::read_dir(&out_dir).unwrap().collect();
+        assert_eq!(entries.len(), 2);
     }
 }

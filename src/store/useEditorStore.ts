@@ -108,6 +108,13 @@ export interface ToastMessage {
   detail?: string;
 }
 
+export interface ExportProgress {
+  current: number;
+  total: number;
+  exported: number;
+  cancelling?: boolean;
+}
+
 export interface CloseQueueState {
   mode: "image" | "app";
   queue: string[];
@@ -409,6 +416,7 @@ interface EditorState {
   pixelArtMode: boolean;
   closeQueue: CloseQueueState | null;
   isExporting: boolean;
+  exportProgress: ExportProgress | null;
   toast: ToastMessage | null;
 
   setImage: (info: ImageInfo) => void;
@@ -472,6 +480,7 @@ interface EditorState {
   setShortcutsModalOpen: (open: boolean) => void;
   setPixelArtMode: (enabled: boolean) => void;
   setExporting: (exporting: boolean) => void;
+  setExportProgress: (progress: ExportProgress | null) => void;
   setToast: (toast: ToastMessage | null) => void;
 }
 
@@ -520,6 +529,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   pixelArtMode: loadStoredString(STORAGE_PIXEL_ART_KEY) === "true",
   closeQueue: null,
   isExporting: false,
+  exportProgress: null,
   toast: INITIAL_TOAST,
 
   setImage: (info) =>
@@ -1586,5 +1596,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setExporting: (isExporting) => set({ isExporting }),
+  setExportProgress: (exportProgress) => set({ exportProgress }),
   setToast: (toast) => set({ toast }),
 }));

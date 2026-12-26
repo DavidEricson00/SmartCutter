@@ -1,11 +1,13 @@
 use crate::export::{
-    apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format, OutputFormat,
+    apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format_cancellable,
+    OutputFormat, EXPORT_CANCELLED_ERR,
 };
 use crate::formats::open_image_oriented;
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAX_SAFE_SPRITE_CELLS: usize = 10_000;
 
@@ -86,6 +88,7 @@ pub struct SpriteExportResult {
     pub rows: u32,
     pub cell_width: u32,
     pub cell_height: u32,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -312,6 +315,18 @@ fn is_cell_empty(rgba: &image::RgbaImage, cell: &SpriteCell) -> bool {
 }
 
 pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, String> {
+    let never = AtomicBool::new(false);
+    export_sprite_sheet_with_control(recipe, &never, |_, _, _| {})
+}
+
+pub fn export_sprite_sheet_with_control<F>(
+    recipe: &SpriteRecipe,
+    cancel: &AtomicBool,
+    mut on_progress: F,
+) -> Result<SpriteExportResult, String>
+where
+    F: FnMut(usize, usize, usize),
+{
     let source_path = Path::new(&recipe.source_path);
     if !source_path.exists() {
         return Err(format!(
@@ -345,6 +360,9 @@ pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, 
         recipe.offset_y,
     )?;
 
+    let total = layout.cells.len();
+    on_progress(0, total, 0);
+
     let default_stem = source_path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -369,11 +387,18 @@ pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, 
 
     let mut exported_files = Vec::new();
     let mut skipped_count = 0usize;
+    let mut cancelled = false;
 
-    for cell in &layout.cells {
+    for (idx, cell) in layout.cells.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        let step_num = idx + 1;
         if let Some(ref rgba) = rgba_for_empty {
             if is_cell_empty(rgba, cell) {
                 skipped_count += 1;
+                on_progress(step_num, total, exported_files.len());
                 continue;
             }
         }
@@ -395,10 +420,28 @@ pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, 
             Some(source_path),
         );
 
-        save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)
-            .map_err(|e| format!("Erro ao salvar sprite '{}': {e}", out_path.display()))?;
-
-        exported_files.push(out_path.to_string_lossy().to_string());
+        match save_image_in_format_cancellable(
+            &cropped,
+            &out_path,
+            recipe.output_format,
+            recipe.jpeg_quality,
+            cancel,
+        ) {
+            Ok(()) => {
+                exported_files.push(out_path.to_string_lossy().to_string());
+                on_progress(step_num, total, exported_files.len());
+            }
+            Err(e) if e == EXPORT_CANCELLED_ERR => {
+                cancelled = true;
+                break;
+            }
+            Err(e) => {
+                return Err(format!(
+                    "Erro ao salvar sprite '{}': {e}",
+                    out_path.display()
+                ));
+            }
+        }
     }
 
     Ok(SpriteExportResult {
@@ -410,6 +453,7 @@ pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, 
         rows: layout.rows,
         cell_width: layout.cell_width,
         cell_height: layout.cell_height,
+        cancelled,
     })
 }
 
@@ -635,5 +679,56 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ok.cells.len(), MAX_SAFE_SPRITE_CELLS);
+    }
+
+    #[test]
+    fn cancelling_sprite_export_stops_cleanly_without_partial_files() {
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("sheet.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        RgbaImage::from_pixel(16, 64, Rgba([10, 140, 220, 255]))
+            .save(&src_path)
+            .unwrap();
+
+        let recipe = SpriteRecipe {
+            source_path: src_path.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            output_name: Some("sheet".to_string()),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            mode: SpriteGridMode::Cell,
+            cell_width: 16,
+            cell_height: 16,
+            columns: 1,
+            rows: 4,
+            margin: 0,
+            spacing: 0,
+            offset_x: 0,
+            offset_y: 0,
+            skip_empty: false,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
+        };
+
+        let cancel = AtomicBool::new(false);
+        let res = export_sprite_sheet_with_control(&recipe, &cancel, |_cur, _tot, exported| {
+            if exported >= 2 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        })
+        .unwrap();
+
+        assert!(res.cancelled);
+        assert_eq!(res.exported_count, 2);
+        let entries: Vec<_> = fs::read_dir(&res.output_subfolder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|name| !name.starts_with(".smartcutter_tmp_")));
     }
 }
