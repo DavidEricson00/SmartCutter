@@ -166,7 +166,7 @@ smart-cutter/
 ### Passo 2: sprite sheet, menor área e área fixa
 - [x] Grade de sprites compacta (célula ou colunas/linhas, "Avançado", ignorar vazias com contagem real, Limpar, aviso de sobra e subpasta). Teste automatizado verifica folha 16×64 com células 16×16 gerando 4 arquivos exatos.
 - [x] Menor área (limiar de opacidade, margem, prévia do limite e JSON opcional). Verificado por testes Rust.
-- [x] Menu superior estilo Adobe (`Arquivo`, `Editar`, `Imagem`), janela de Exportar (`Ctrl+E`) com prévia Rust, exportação rápida (`Ctrl+Shift+E`), "Manter área", miniaturas reordenáveis, fila de confirmação ao fechar, "Exportar em todas" e Salvar/Carregar área em JSON. Verificado por testes Vitest e Rust.
+- [x] Menu superior estilo Adobe (`Arquivo`, `Editar`, `Imagem`, `Exibir`), divisórias arrastáveis com persistência (barra de ferramentas e faixa de miniaturas) e `Exibir > Restaurar layout padrão`, janela de Exportar (`Ctrl+E`) com prévia Rust, exportação rápida (`Ctrl+Shift+E`), "Manter área", miniaturas reordenáveis, fila de confirmação ao fechar, "Exportar em todas" e Salvar/Carregar área em JSON. Verificado por testes Vitest e Rust.
 
 ### Passo 3: áreas salvas, múltiplos recortes e repetição
 - [x] Biblioteca interna de áreas salvas (salvar conjuntos, aplicar, aplicar em todas, renomear inline, excluir com confirmação, persistência) e compatibilidade com JSON legado/formas removidas ignoradas com aviso. Verificado por testes Vitest e Rust.

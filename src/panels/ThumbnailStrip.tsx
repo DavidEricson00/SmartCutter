@@ -21,6 +21,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({ onAddImages }) =
   const selectImageIndex = useEditorStore((s) => s.selectImageIndex);
   const reorderImages = useEditorStore((s) => s.reorderImages);
   const requestCloseImage = useEditorStore((s) => s.requestCloseImage);
+  const thumbStripHeight = useEditorStore((s) => s.thumbStripHeight);
 
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
@@ -28,7 +29,17 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({ onAddImages }) =
   if (images.length === 0) return null;
 
   return (
-    <div className="thumb-strip" role="tablist" aria-label="Imagens abertas">
+    <div
+      className="thumb-strip"
+      style={
+        {
+          height: `${thumbStripHeight}px`,
+          "--thumb-strip-height": `${thumbStripHeight}px`,
+        } as React.CSSProperties
+      }
+      role="tablist"
+      aria-label="Imagens abertas"
+    >
       {images.map((img, idx) => {
         const isActive = idx === activeImageIndex;
         const dirty = isDocDirty(docStates[img.path]);

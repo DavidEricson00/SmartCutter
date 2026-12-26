@@ -19,6 +19,15 @@ import {
   DEFAULT_SPRITE_SETTINGS,
   SpriteSettings,
 } from "../tools/sprite/spriteMath";
+import {
+  clampThumbStripHeight,
+  clampToolRailWidth,
+  DEFAULT_THUMB_STRIP_HEIGHT,
+  DEFAULT_TOOL_RAIL_WIDTH,
+  loadLayoutSizes,
+  persistThumbStripHeight,
+  persistToolRailWidth,
+} from "./layoutSizes";
 
 export interface ImageInfo {
   path: string;
@@ -336,6 +345,7 @@ export function doesRectFitSize(rect: Rect, size: Size): boolean {
 }
 
 const INITIAL_SAVED_AREAS = loadSavedAreasFromStorage();
+const INITIAL_LAYOUT = loadLayoutSizes();
 const INITIAL_TOAST: ToastMessage | null =
   INITIAL_SAVED_AREAS.ignoredCount > 0
     ? {
@@ -357,6 +367,8 @@ interface EditorState {
   zoom: number;
   stagePos: Point;
   viewportSize: Size;
+  toolRailWidth: number;
+  thumbStripHeight: number;
   areas: Rect[];
   activeAreaIndex: number;
   selection: Rect | null;
@@ -402,6 +414,9 @@ interface EditorState {
   flipHorizontal: () => void;
   flipVertical: () => void;
   setViewportSize: (size: Size) => void;
+  setToolRailWidth: (width: number, maxAllowed?: number) => void;
+  setThumbStripHeight: (height: number, maxAllowed?: number) => void;
+  resetLayout: () => void;
   setZoomAndPos: (zoom: number, stagePos: Point) => void;
   zoomIn: () => void;
   zoomOut: () => void;
@@ -450,6 +465,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   zoom: 1,
   stagePos: { x: 0, y: 0 },
   viewportSize: { width: 800, height: 600 },
+  toolRailWidth: INITIAL_LAYOUT.toolRailWidth,
+  thumbStripHeight: INITIAL_LAYOUT.thumbStripHeight,
   areas: [],
   activeAreaIndex: -1,
   selection: null,
@@ -1022,6 +1039,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   setViewportSize: (viewportSize) => set({ viewportSize }),
+
+  setToolRailWidth: (width, maxAllowed) =>
+    set(() => {
+      const clamped = clampToolRailWidth(width, maxAllowed);
+      persistToolRailWidth(clamped);
+      return { toolRailWidth: clamped };
+    }),
+
+  setThumbStripHeight: (height, maxAllowed) =>
+    set(() => {
+      const clamped = clampThumbStripHeight(height, maxAllowed);
+      persistThumbStripHeight(clamped);
+      return { thumbStripHeight: clamped };
+    }),
+
+  resetLayout: () =>
+    set((state) => {
+      persistToolRailWidth(DEFAULT_TOOL_RAIL_WIDTH);
+      persistThumbStripHeight(DEFAULT_THUMB_STRIP_HEIGHT);
+      return {
+        toolRailWidth: DEFAULT_TOOL_RAIL_WIDTH,
+        thumbStripHeight: DEFAULT_THUMB_STRIP_HEIGHT,
+        ...(state.image
+          ? computeFitView(
+              getOrientedSize(state.image.width, state.image.height, state.rotation),
+              state.viewportSize
+            )
+          : {}),
+      };
+    }),
 
   setZoomAndPos: (zoom, stagePos) => set({ zoom, stagePos }),
 
