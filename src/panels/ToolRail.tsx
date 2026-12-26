@@ -1,60 +1,60 @@
 import React from "react";
 import { Grid3x3, Hand, Scan, SquareDashed } from "lucide-react";
+import { useT } from "../i18n";
 import { ActiveTool, useEditorStore } from "../store/useEditorStore";
 
-interface ToolDefinition {
-  id: ActiveTool;
-  label: string;
-  shortLabel: string;
-  shortcut: string;
-  icon: React.ReactNode;
-}
-
-const TOOLS: ToolDefinition[] = [
-  {
-    id: "rectangle",
-    label: "Seleção Retangular",
-    shortLabel: "Retângulo",
-    shortcut: "M",
-    icon: <SquareDashed size={17} strokeWidth={1.75} />,
-  },
-  {
-    id: "sprite",
-    label: "Grade de Sprites",
-    shortLabel: "Sprites",
-    shortcut: "G",
-    icon: <Grid3x3 size={17} strokeWidth={1.75} />,
-  },
-  {
-    id: "trim",
-    label: "Menor Área",
-    shortLabel: "Menor área",
-    shortcut: "T",
-    icon: <Scan size={17} strokeWidth={1.75} />,
-  },
-  {
-    id: "hand",
-    label: "Mover tela",
-    shortLabel: "Mover",
-    shortcut: "H ou Espaço",
-    icon: <Hand size={17} strokeWidth={1.75} />,
-  },
-];
-
 export const ToolRail: React.FC = () => {
+  const t = useT();
   const activeTool = useEditorStore((s) => s.activeTool);
   const toolRailWidth = useEditorStore((s) => s.toolRailWidth);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
 
   const showLabels = toolRailWidth >= 104;
 
+  const tools: Array<{
+    id: ActiveTool;
+    label: string;
+    shortLabel: string;
+    shortcut: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: "rectangle",
+      label: t("tool.rectangle"),
+      shortLabel: t("tool.rectangle.short"),
+      shortcut: "M",
+      icon: <SquareDashed size={17} strokeWidth={1.75} />,
+    },
+    {
+      id: "sprite",
+      label: t("tool.sprite"),
+      shortLabel: t("tool.sprite.short"),
+      shortcut: "G",
+      icon: <Grid3x3 size={17} strokeWidth={1.75} />,
+    },
+    {
+      id: "trim",
+      label: t("tool.trim"),
+      shortLabel: t("tool.trim.short"),
+      shortcut: "T",
+      icon: <Scan size={17} strokeWidth={1.75} />,
+    },
+    {
+      id: "hand",
+      label: t("tool.hand"),
+      shortLabel: t("tool.hand.short"),
+      shortcut: t("tool.hand.shortcut"),
+      icon: <Hand size={17} strokeWidth={1.75} />,
+    },
+  ];
+
   return (
     <nav
       className={`tool-rail${showLabels ? " is-expanded" : ""}`}
       style={{ width: `${toolRailWidth}px` }}
-      aria-label="Ferramentas"
+      aria-label={t("tools.aria")}
     >
-      {TOOLS.map((tool) => {
+      {tools.map((tool) => {
         const isActive = activeTool === tool.id;
         const tooltip = `${tool.label} (${tool.shortcut})`;
         return (

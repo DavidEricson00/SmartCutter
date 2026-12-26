@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { ScrubNumberInput } from "../components/ScrubNumberInput";
+import { useT } from "../i18n";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { clampRectToBounds, getOrientedSize } from "../tools/rectangle/rectMath";
 import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
@@ -27,6 +28,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   onOpenExportModal,
   onOpenBatchExportModal,
 }) => {
+  const t = useT();
   const image = useEditorStore((s) => s.image);
   const images = useEditorStore((s) => s.images);
   const activeTool = useEditorStore((s) => s.activeTool);
@@ -98,73 +100,76 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   const spriteFileCountLabel = () => {
     if (!spritePreview || spritePreview.error) return null;
     if (sprite.skipEmpty) {
-      if (spriteCountLoading) return "Contando...";
+      if (spriteCountLoading) return t("options.sprite.counting");
       if (spriteCount) {
-        return `${spriteCount.nonEmptyCells} arquivo(s)${
-          spriteCount.skippedCells > 0 ? ` (${spriteCount.skippedCells} vazias)` : ""
-        }`;
+        return spriteCount.skippedCells > 0
+          ? t("options.sprite.filesCountSkipped", {
+              count: spriteCount.nonEmptyCells,
+              skipped: spriteCount.skippedCells,
+            })
+          : t("options.sprite.filesCount", { count: spriteCount.nonEmptyCells });
       }
     }
-    return `${spritePreview.cells.length} arquivo(s)`;
+    return t("options.sprite.filesCount", { count: spritePreview.cells.length });
   };
 
   return (
-    <div className="options-bar" role="toolbar" aria-label="Opções da ferramenta">
+    <div className="options-bar" role="toolbar" aria-label={t("options.aria")}>
       {activeTool === "rectangle" && (
         <>
           <div className="options-tool-badge">
             <SquareDashed size={14} />
-            <span>Retângulo</span>
+            <span>{t("tool.rectangle.short")}</span>
           </div>
 
           <div className="bar-divider" />
 
           <div className="options-fields">
             <ScrubNumberInput
-              label="X"
+              label={t("options.x")}
               value={selection?.x ?? null}
               min={0}
               max={orientedSize ? orientedSize.width - 1 : 99999}
               disabled={!image}
-              title="Posição X"
+              title={t("options.xTitle")}
               onChange={(v) => updateRectField("x", v)}
             />
             <ScrubNumberInput
-              label="Y"
+              label={t("options.y")}
               value={selection?.y ?? null}
               min={0}
               max={orientedSize ? orientedSize.height - 1 : 99999}
               disabled={!image}
-              title="Posição Y"
+              title={t("options.yTitle")}
               onChange={(v) => updateRectField("y", v)}
             />
             <ScrubNumberInput
-              label="L"
+              label={t("options.w")}
               value={selection?.width ?? null}
               min={1}
               max={orientedSize?.width ?? 99999}
               disabled={!image}
-              title="Largura"
+              title={t("options.wTitle")}
               onChange={(v) => updateRectField("width", v)}
             />
             <ScrubNumberInput
-              label="A"
+              label={t("options.h")}
               value={selection?.height ?? null}
               min={1}
               max={orientedSize?.height ?? 99999}
               disabled={!image}
-              title="Altura"
+              title={t("options.hTitle")}
               onChange={(v) => updateRectField("height", v)}
             />
           </div>
 
-          <label className="inline-check" title="Manter área ao trocar imagem">
+          <label className="inline-check" title={t("options.keepAreaTitle")}>
             <input
               type="checkbox"
               checked={keepArea}
               onChange={(e) => setKeepArea(e.target.checked)}
             />
-            <span>Manter área</span>
+            <span>{t("options.keepArea")}</span>
           </label>
 
           <div className="bar-divider" />
@@ -175,21 +180,25 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
               className="btn-flat"
               onClick={addCropArea}
               disabled={!image || !selection}
-              title="Adicionar área"
+              title={t("options.addAreaTitle")}
             >
               <Plus size={13} />
-              <span>Área</span>
+              <span>{t("options.addArea")}</span>
             </button>
             {areas.length > 1 && (
               <>
-                <div className="area-pills" role="group" aria-label="Áreas numeradas">
+                <div
+                  className="area-pills"
+                  role="group"
+                  aria-label={t("options.numberedAreasAria")}
+                >
                   {areas.map((_, idx) => (
                     <button
                       key={idx}
                       type="button"
                       className={`area-pill${idx === activeAreaIndex ? " is-active" : ""}`}
                       onClick={() => selectCropArea(idx)}
-                      title={`Área ${idx + 1}`}
+                      title={t("options.areaN", { n: idx + 1 })}
                     >
                       {idx + 1}
                     </button>
@@ -199,7 +208,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                   type="button"
                   className="btn-flat"
                   onClick={removeActiveCropArea}
-                  title="Excluir área (Delete)"
+                  title={t("options.deleteAreaTitle")}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -208,9 +217,9 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
           </div>
 
           {rectOutOfBounds && (
-            <span className="options-warning" title="Área fora da imagem">
+            <span className="options-warning" title={t("options.areaOutOfBoundsTitle")}>
               <AlertTriangle size={12} />
-              <span>Área não cabe</span>
+              <span>{t("options.areaOutOfBounds")}</span>
             </span>
           )}
 
@@ -222,10 +231,10 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
               className="btn-flat btn-accent-subtle"
               disabled={!selection}
               onClick={onOpenBatchExportModal}
-              title="Exportar em todas"
+              title={t("options.exportAllTitle")}
             >
               <Images size={13} />
-              <span>Exportar em todas ({images.length})</span>
+              <span>{t("options.exportAll", { count: images.length })}</span>
             </button>
           )}
         </>
@@ -235,27 +244,31 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
         <>
           <div className="options-tool-badge">
             <Grid3x3 size={14} />
-            <span>Sprites</span>
+            <span>{t("tool.sprite.short")}</span>
           </div>
 
           <div className="bar-divider" />
 
-          <div className="segmented-toggle" role="group" aria-label="Modo de divisão">
+          <div
+            className="segmented-toggle"
+            role="group"
+            aria-label={t("options.sprite.modeAria")}
+          >
             <button
               type="button"
               className={`seg-btn${sprite.mode === "cell" ? " is-active" : ""}`}
               onClick={() => updateSprite({ mode: "cell" })}
-              title="Tamanho da célula"
+              title={t("options.sprite.cellTitle")}
             >
-              Célula
+              {t("options.sprite.cell")}
             </button>
             <button
               type="button"
               className={`seg-btn${sprite.mode === "grid" ? " is-active" : ""}`}
               onClick={() => updateSprite({ mode: "grid" })}
-              title="Colunas e linhas"
+              title={t("options.sprite.gridTitle")}
             >
-              Col/Lin
+              {t("options.sprite.grid")}
             </button>
           </div>
 
@@ -263,34 +276,34 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             {sprite.mode === "cell" ? (
               <>
                 <ScrubNumberInput
-                  label="L"
+                  label={t("options.w")}
                   value={sprite.cellWidth}
                   min={1}
-                  title="Largura da célula"
+                  title={t("options.sprite.cellWTitle")}
                   onChange={(v) => updateSprite({ cellWidth: v })}
                 />
                 <ScrubNumberInput
-                  label="A"
+                  label={t("options.h")}
                   value={sprite.cellHeight}
                   min={1}
-                  title="Altura da célula"
+                  title={t("options.sprite.cellHTitle")}
                   onChange={(v) => updateSprite({ cellHeight: v })}
                 />
               </>
             ) : (
               <>
                 <ScrubNumberInput
-                  label="Col"
+                  label={t("options.sprite.cols")}
                   value={sprite.columns}
                   min={1}
-                  title="Colunas"
+                  title={t("options.sprite.colsTitle")}
                   onChange={(v) => updateSprite({ columns: v })}
                 />
                 <ScrubNumberInput
-                  label="Lin"
+                  label={t("options.sprite.rows")}
                   value={sprite.rows}
                   min={1}
-                  title="Linhas"
+                  title={t("options.sprite.rowsTitle")}
                   onChange={(v) => updateSprite({ rows: v })}
                 />
               </>
@@ -302,45 +315,45 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
               type="button"
               className={`btn-flat${advOpen ? " is-toggled" : ""}`}
               onClick={() => setAdvOpen((v) => !v)}
-              title="Opções avançadas"
+              title={t("options.sprite.advancedTitle")}
             >
               <SlidersHorizontal size={13} />
-              <span>Avançado</span>
+              <span>{t("options.sprite.advanced")}</span>
             </button>
 
             {advOpen && (
               <div className="options-popover">
                 <div className="popover-grid">
                   <ScrubNumberInput
-                    label="Margem"
+                    label={t("options.sprite.margin")}
                     layout="stacked"
                     value={sprite.margin}
                     min={0}
-                    title="Margem externa"
+                    title={t("options.sprite.marginTitle")}
                     onChange={(v) => updateSprite({ margin: v })}
                   />
                   <ScrubNumberInput
-                    label="Espaço"
+                    label={t("options.sprite.spacing")}
                     layout="stacked"
                     value={sprite.spacing}
                     min={0}
-                    title="Espaço entre células"
+                    title={t("options.sprite.spacingTitle")}
                     onChange={(v) => updateSprite({ spacing: v })}
                   />
                   <ScrubNumberInput
-                    label="DX"
+                    label={t("options.sprite.dx")}
                     layout="stacked"
                     value={sprite.offsetX}
                     min={0}
-                    title="Deslocamento X"
+                    title={t("options.sprite.dxTitle")}
                     onChange={(v) => updateSprite({ offsetX: v })}
                   />
                   <ScrubNumberInput
-                    label="DY"
+                    label={t("options.sprite.dy")}
                     layout="stacked"
                     value={sprite.offsetY}
                     min={0}
-                    title="Deslocamento Y"
+                    title={t("options.sprite.dyTitle")}
                     onChange={(v) => updateSprite({ offsetY: v })}
                   />
                 </div>
@@ -350,7 +363,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                     checked={sprite.skipEmpty}
                     onChange={(e) => updateSprite({ skipEmpty: e.target.checked })}
                   />
-                  <span>Ignorar vazias</span>
+                  <span>{t("options.sprite.skipEmpty")}</span>
                 </label>
               </div>
             )}
@@ -360,10 +373,10 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             type="button"
             className="btn-flat"
             onClick={resetSprite}
-            title="Restaurar padrão"
+            title={t("options.sprite.resetTitle")}
           >
             <RotateCcw size={13} />
-            <span>Limpar</span>
+            <span>{t("options.sprite.reset")}</span>
           </button>
 
           {spritePreview && !spritePreview.error && (
@@ -373,10 +386,13 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                 {spriteFileCountLabel()} ({spritePreview.cellWidth}×{spritePreview.cellHeight} px)
               </span>
               {!spritePreview.isExact && (
-                <span className="options-warning" title="Divisão não exata">
+                <span className="options-warning" title={t("options.sprite.remainderTitle")}>
                   <AlertTriangle size={12} />
                   <span>
-                    Sobra {spritePreview.remainderX}×{spritePreview.remainderY} px
+                    {t("options.sprite.remainder", {
+                      x: spritePreview.remainderX,
+                      y: spritePreview.remainderY,
+                    })}
                   </span>
                 </span>
               )}
@@ -396,10 +412,10 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             className="btn-flat btn-accent-solid"
             disabled={!image || Boolean(spritePreview?.error)}
             onClick={onOpenExportModal}
-            title="Exportar (Ctrl+E)"
+            title={t("options.exportTitle")}
           >
             <Download size={13} />
-            <span>Exportar</span>
+            <span>{t("options.export")}</span>
           </button>
         </>
       )}
@@ -408,36 +424,36 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
         <>
           <div className="options-tool-badge">
             <Scan size={14} />
-            <span>Menor área</span>
+            <span>{t("tool.trim.short")}</span>
           </div>
 
           <div className="bar-divider" />
 
           <div className="options-fields">
             <ScrubNumberInput
-              label="Limiar alfa"
+              label={t("options.trim.threshold")}
               value={trim.alphaThreshold}
               min={0}
               max={254}
-              title="Limiar de opacidade"
+              title={t("options.trim.thresholdTitle")}
               onChange={(v) => updateTrim({ alphaThreshold: v })}
             />
             <ScrubNumberInput
-              label="Margem"
+              label={t("options.trim.margin")}
               value={trim.margin}
               min={0}
-              title="Margem externa"
+              title={t("options.trim.marginTitle")}
               onChange={(v) => updateTrim({ margin: v })}
             />
           </div>
 
-          <label className="inline-check" title="Salvar posições em JSON">
+          <label className="inline-check" title={t("options.trim.saveJsonTitle")}>
             <input
               type="checkbox"
               checked={trim.saveJson}
               onChange={(e) => updateTrim({ saveJson: e.target.checked })}
             />
-            <span>Salvar JSON</span>
+            <span>{t("options.trim.saveJson")}</span>
           </label>
 
           {image && (
@@ -445,10 +461,15 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
               <div className="bar-divider" />
               <span className="options-summary">
                 {trimPreviewLoading
-                  ? "Calculando..."
+                  ? t("options.trim.calculating")
                   : trimPreviewBounds
-                    ? `${trimPreviewBounds.width}×${trimPreviewBounds.height} px em (${trimPreviewBounds.x}, ${trimPreviewBounds.y})`
-                    : "Nenhum pixel visível"}
+                    ? t("options.trim.bounds", {
+                        w: trimPreviewBounds.width,
+                        h: trimPreviewBounds.height,
+                        x: trimPreviewBounds.x,
+                        y: trimPreviewBounds.y,
+                      })
+                    : t("options.trim.noPixels")}
               </span>
             </>
           )}
@@ -460,10 +481,10 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             className="btn-flat btn-accent-solid"
             disabled={!image || !trimPreviewBounds}
             onClick={onOpenExportModal}
-            title="Exportar (Ctrl+E)"
+            title={t("options.exportTitle")}
           >
             <Download size={13} />
-            <span>Exportar</span>
+            <span>{t("options.export")}</span>
           </button>
         </>
       )}
@@ -472,7 +493,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
         <>
           <div className="options-tool-badge">
             <Hand size={14} />
-            <span>Mover tela</span>
+            <span>{t("tool.hand")}</span>
           </div>
 
           <div className="bar-divider" />
@@ -483,17 +504,17 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
               className="btn-flat"
               onClick={fitToScreen}
               disabled={!image}
-              title="Ajustar à tela"
+              title={t("options.hand.fit")}
             >
               <Maximize2 size={13} />
-              <span>Ajustar à tela</span>
+              <span>{t("options.hand.fit")}</span>
             </button>
             <button
               type="button"
               className="btn-flat"
               onClick={zoomTo100}
               disabled={!image}
-              title="Zoom 100%"
+              title={t("options.hand.zoom100")}
             >
               <span>100%</span>
             </button>

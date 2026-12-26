@@ -28,6 +28,13 @@ import {
   persistThumbStripHeight,
   persistToolRailWidth,
 } from "./layoutSizes";
+import {
+  AppPreferences,
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  persistPreferences,
+  sanitizePreferences,
+} from "./preferences";
 
 export interface ImageInfo {
   path: string;
@@ -137,12 +144,16 @@ export type ExportModalMode = "active" | "batch";
 export function isAnyModalOpen(state: {
   exportModalOpen: boolean;
   savedAreasModalOpen: boolean;
+  preferencesModalOpen?: boolean;
+  shortcutsModalOpen?: boolean;
   sizeMismatchPrompt: SizeMismatchPrompt | null;
   closeQueue: CloseQueueState | null;
 }): boolean {
   return (
     state.exportModalOpen ||
     state.savedAreasModalOpen ||
+    Boolean(state.preferencesModalOpen) ||
+    Boolean(state.shortcutsModalOpen) ||
     state.sizeMismatchPrompt !== null ||
     state.closeQueue !== null
   );
@@ -346,6 +357,7 @@ export function doesRectFitSize(rect: Rect, size: Size): boolean {
 
 const INITIAL_SAVED_AREAS = loadSavedAreasFromStorage();
 const INITIAL_LAYOUT = loadLayoutSizes();
+const INITIAL_PREFERENCES = loadPreferences();
 const INITIAL_TOAST: ToastMessage | null =
   INITIAL_SAVED_AREAS.ignoredCount > 0
     ? {
@@ -390,6 +402,9 @@ interface EditorState {
   trimPreviewLoading: boolean;
   exportModalOpen: boolean;
   exportModalMode: ExportModalMode;
+  preferences: AppPreferences;
+  preferencesModalOpen: boolean;
+  shortcutsModalOpen: boolean;
   closeQueue: CloseQueueState | null;
   isExporting: boolean;
   toast: ToastMessage | null;
@@ -449,6 +464,10 @@ interface EditorState {
   setTrimPreviewLoading: (loading: boolean) => void;
   openExportModal: (mode?: ExportModalMode) => void;
   closeExportModal: () => void;
+  setPreferences: (patch: Partial<AppPreferences>) => void;
+  resetPreferences: () => void;
+  setPreferencesModalOpen: (open: boolean) => void;
+  setShortcutsModalOpen: (open: boolean) => void;
   setExporting: (exporting: boolean) => void;
   setToast: (toast: ToastMessage | null) => void;
 }
@@ -492,16 +511,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   trimPreviewLoading: false,
   exportModalOpen: false,
   exportModalMode: "active",
+  preferences: INITIAL_PREFERENCES,
+  preferencesModalOpen: false,
+  shortcutsModalOpen: false,
   closeQueue: null,
   isExporting: false,
   toast: INITIAL_TOAST,
 
   setImage: (info) =>
     set((state) => {
-      const fitted = computeFitView(
-        { width: info.width, height: info.height },
-        state.viewportSize
-      );
+      const view =
+        state.preferences.openZoomMode === "100"
+          ? {
+              zoom: 1,
+              stagePos: {
+                x: Math.round((state.viewportSize.width - info.width) / 2),
+                y: Math.round((state.viewportSize.height - info.height) / 2),
+              },
+            }
+          : computeFitView(
+              { width: info.width, height: info.height },
+              state.viewportSize
+            );
       const nextAreas = state.keepArea ? state.areas.map((a) => ({ ...a })) : [];
       const nextAreaIdx = state.keepArea ? state.activeAreaIndex : -1;
       const nextSel = nextAreaIdx >= 0 ? nextAreas[nextAreaIdx] ?? null : null;
@@ -521,8 +552,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         rotation: 0,
         flipH: false,
         flipV: false,
-        zoom: fitted.zoom,
-        stagePos: fitted.stagePos,
+        zoom: view.zoom,
+        stagePos: view.stagePos,
         areas: nextAreas,
         activeAreaIndex: nextAreaIdx,
         selection: nextSel,
@@ -562,7 +593,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         active.height,
         activeDoc.rotation
       );
-      const fitted = computeFitView(oriented, state.viewportSize);
+      const fitted =
+        state.preferences.openZoomMode === "100"
+          ? {
+              zoom: 1,
+              stagePos: {
+                x: Math.round((state.viewportSize.width - oriented.width) / 2),
+                y: Math.round((state.viewportSize.height - oriented.height) / 2),
+              },
+            }
+          : computeFitView(oriented, state.viewportSize);
       const nextAreas = state.keepArea ? state.areas : activeDoc.areas;
       const nextAreaIdx = state.keepArea
         ? state.activeAreaIndex
@@ -713,7 +753,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const state = get();
     const target = state.images[index];
     if (!target) return true;
-    if (!isDocDirty(state.docStates[target.path])) {
+    if (!state.preferences.confirmOnClose || !isDocDirty(state.docStates[target.path])) {
       state.removeImageAt(index);
       return true;
     }
@@ -732,6 +772,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   requestCloseApp: () => {
     const state = get();
+    if (!state.preferences.confirmOnClose) {
+      return true;
+    }
     const dirtyPaths = getDirtyImagePaths(state.images, state.docStates);
     if (dirtyPaths.length === 0) {
       return true;
@@ -1513,6 +1556,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ? { ...state.closeQueue, awaitingExport: false }
         : state.closeQueue,
     })),
+
+  setPreferences: (patch) =>
+    set((state) => {
+      const next = sanitizePreferences({ ...state.preferences, ...patch });
+      persistPreferences(next);
+      return { preferences: next };
+    }),
+
+  resetPreferences: () =>
+    set(() => {
+      const next = { ...DEFAULT_PREFERENCES };
+      persistPreferences(next);
+      return { preferences: next };
+    }),
+
+  setPreferencesModalOpen: (preferencesModalOpen) =>
+    set({ preferencesModalOpen }),
+
+  setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
 
   setExporting: (isExporting) => set({ isExporting }),
   setToast: (toast) => set({ toast }),

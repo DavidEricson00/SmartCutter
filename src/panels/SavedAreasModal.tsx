@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, FolderInput, Images, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { useT } from "../i18n";
 import { SavedArea, useEditorStore } from "../store/useEditorStore";
-import { formatAreaCount, formatDeleteAreaMessage } from "./savedAreaDialog";
 
 interface SavedAreasModalProps {
   onApplySavedArea: (area: SavedArea) => void;
@@ -16,6 +16,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
   onSaveAreaJson,
   onLoadAreaJson,
 }) => {
+  const t = useT();
   const isOpen = useEditorStore((s) => s.savedAreasModalOpen);
   const savedAreas = useEditorStore((s) => s.savedAreas);
   const image = useEditorStore((s) => s.image);
@@ -35,7 +36,6 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
   const cancelRenameRef = useRef(false);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Reset modal transient state ONLY when the modal opens/closes
   useEffect(() => {
     if (!isOpen) return;
     setNewName(image ? image.stem : "");
@@ -43,14 +43,12 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
     setPendingDelete(null);
   }, [image, isOpen]);
 
-  // Focus "Cancelar" button by default in delete confirmation so Enter doesn't accidentally delete
   useEffect(() => {
     if (pendingDelete) {
       cancelDeleteBtnRef.current?.focus();
     }
   }, [pendingDelete]);
 
-  // Layered Escape handling: delete confirm -> rename -> modal
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -126,12 +124,12 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 id="saved-areas-title">Áreas salvas</h2>
+          <h2 id="saved-areas-title">{t("savedAreas.title")}</h2>
           <button
             type="button"
             className="modal-close"
             onClick={() => setSavedAreasModalOpen(false)}
-            aria-label="Fechar"
+            aria-label={t("common.close")}
           >
             <X size={15} />
           </button>
@@ -146,9 +144,9 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
               placeholder={
                 hasSelection
                   ? areas.length > 1
-                    ? `Nome do conjunto (${areas.length} áreas)`
-                    : "Nome da área atual"
-                  : "Desenhe uma seleção para salvar"
+                    ? t("savedAreas.placeholderMulti", { count: areas.length })
+                    : t("savedAreas.placeholderSingle")
+                  : t("savedAreas.placeholderEmpty")
               }
               onChange={(e) => setNewName(e.target.value)}
             />
@@ -156,15 +154,15 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
               type="submit"
               className="btn-export-primary"
               disabled={!hasSelection}
-              title="Salvar seleção atual"
+              title={t("savedAreas.saveTitle")}
             >
               <Plus size={14} />
-              <span>Salvar</span>
+              <span>{t("common.save")}</span>
             </button>
           </form>
 
           {savedAreas.length === 0 ? (
-            <div className="saved-areas-empty">Nenhuma área salva ainda.</div>
+            <div className="saved-areas-empty">{t("savedAreas.empty")}</div>
           ) : (
             <div className="saved-areas-list">
               {savedAreas.map((area) => {
@@ -172,8 +170,19 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                 const first = area.areas[0];
                 const metaText =
                   area.areas.length === 1 && first
-                    ? `1 área, ${first.width}×${first.height} em (${first.x}, ${first.y}), origem ${area.sourceWidth}×${area.sourceHeight}`
-                    : `${formatAreaCount(area.areas.length)}, origem ${area.sourceWidth}×${area.sourceHeight}`;
+                    ? t("savedAreas.metaSingle", {
+                        w: first.width,
+                        h: first.height,
+                        x: first.x,
+                        y: first.y,
+                        sw: area.sourceWidth,
+                        sh: area.sourceHeight,
+                      })
+                    : t("savedAreas.metaMulti", {
+                        count: area.areas.length,
+                        sw: area.sourceWidth,
+                        sh: area.sourceHeight,
+                      });
 
                 return (
                   <div key={area.id} className="saved-area-row">
@@ -212,9 +221,9 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                           setSavedAreasModalOpen(false);
                           onApplySavedArea(area);
                         }}
-                        title="Aplicar na imagem atual"
+                        title={t("savedAreas.applyCurrent")}
                       >
-                        Aplicar
+                        {t("common.apply")}
                       </button>
 
                       {images.length > 1 && (
@@ -225,7 +234,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                             setSavedAreasModalOpen(false);
                             onApplySavedAreaToAll(area);
                           }}
-                          title="Aplicar em todas as imagens abertas"
+                          title={t("savedAreas.applyAll")}
                         >
                           <Images size={13} />
                         </button>
@@ -237,7 +246,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                           className="btn-flat"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => commitRename(area.id)}
-                          title="Confirmar nome (Enter)"
+                          title={t("savedAreas.confirmRename")}
                         >
                           <Check size={13} />
                         </button>
@@ -246,7 +255,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                           type="button"
                           className="btn-flat"
                           onClick={() => startRename(area)}
-                          title="Renomear"
+                          title={t("savedAreas.rename")}
                         >
                           <Pencil size={13} />
                         </button>
@@ -256,7 +265,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                         type="button"
                         className="btn-flat"
                         onClick={() => setPendingDelete(area)}
-                        title="Excluir"
+                        title={t("common.delete")}
                       >
                         <Trash2 size={13} />
                       </button>
@@ -278,10 +287,10 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                 setSavedAreasModalOpen(false);
                 onSaveAreaJson();
               }}
-              title="Salvar em arquivo JSON"
+              title={t("savedAreas.saveJsonTitle")}
             >
               <Save size={13} />
-              <span>Salvar JSON</span>
+              <span>{t("savedAreas.saveJson")}</span>
             </button>
             <button
               type="button"
@@ -290,10 +299,10 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                 setSavedAreasModalOpen(false);
                 onLoadAreaJson();
               }}
-              title="Carregar de arquivo JSON"
+              title={t("savedAreas.loadJsonTitle")}
             >
               <FolderInput size={13} />
-              <span>Carregar JSON</span>
+              <span>{t("savedAreas.loadJson")}</span>
             </button>
           </div>
           <button
@@ -301,7 +310,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
             className="btn-secondary-compact"
             onClick={() => setSavedAreasModalOpen(false)}
           >
-            Fechar
+            {t("common.close")}
           </button>
         </div>
       </div>
@@ -322,18 +331,26 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
             onMouseDown={(e) => e.stopPropagation()}
           >
             <div className="modal-header">
-              <h2 id="confirm-delete-area-title">Excluir área salva</h2>
+              <h2 id="confirm-delete-area-title">{t("savedAreas.deleteTitle")}</h2>
               <button
                 type="button"
                 className="modal-close"
                 onClick={() => setPendingDelete(null)}
-                aria-label="Cancelar"
+                aria-label={t("common.cancel")}
               >
                 <X size={15} />
               </button>
             </div>
             <div className="confirm-body">
-              <p>{formatDeleteAreaMessage(pendingDelete)}</p>
+              <p>
+                {t("savedAreas.deleteConfirm", {
+                  name: pendingDelete.name,
+                  count:
+                    pendingDelete.areas.length === 1
+                      ? t("savedAreas.oneArea")
+                      : t("savedAreas.nAreas", { n: pendingDelete.areas.length }),
+                })}
+              </p>
             </div>
             <div className="modal-footer">
               <button
@@ -342,14 +359,14 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                 className="btn-secondary-compact"
                 onClick={() => setPendingDelete(null)}
               >
-                Cancelar
+                {t("common.cancel")}
               </button>
               <button
                 type="button"
                 className="btn-secondary-compact btn-danger-subtle"
                 onClick={handleConfirmDelete}
               >
-                Excluir
+                {t("common.delete")}
               </button>
             </div>
           </div>

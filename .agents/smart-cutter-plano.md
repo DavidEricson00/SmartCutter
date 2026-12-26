@@ -121,6 +121,13 @@ Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e
 - **Pendente:** escolha de formato de saída (`PNG`, `WebP`, `JPEG`), padrão de nomes configurável (`{nome}_{indice}`, `{nome}_{linha}_{coluna}`, `{largura}x{altura}`) e "Abrir com Smart Cutter" no botão direito do sistema.
 - Tratamento do nome: sem acentos, espaços viram `_`, caracteres inválidos removidos, índices com zeros à esquerda (`001`) e proteção contra sobrescrever arquivos existentes.
 
+### 4.7 Preferências e ajuda
+- **Preferências (`Editar > Preferências...`, `Ctrl+,`):** janela com abas laterais (Geral, Aparência, Exportação), aplicação ao vivo e botão "Restaurar padrões":
+  - **Geral:** idioma (`Sistema`, `Português`, `English`; padrão `Sistema`, fallback `English`), confirmar ao fechar com alterações, política de área salva em tamanho diferente (`Perguntar sempre`, `Manter pixels`, `Escalar`), zoom ao abrir imagem (`Ajustar à tela`, `100%`).
+  - **Aparência:** tema (`Sistema`, `Escuro`, `Claro`; padrão `Sistema`), fundo de transparência (`Quadriculado escuro`, `Quadriculado claro`, `Preto`, `Branco`), tamanho da interface (`85%` a `135%`, padrão `100%`).
+  - **Exportação:** pasta de saída padrão (`Última usada`, `Mesma da imagem`, `Pasta fixa`), formato padrão (`PNG`, `WebP sem perdas`, `JPEG` com qualidade e aviso), padrão de nome de saída (`{nome}`, `{indice}`, `{linha}`, `{coluna}`, `{largura}x{altura}`), abrir pasta após exportar.
+- **Atalhos (`Ajuda > Atalhos`, `F1`):** janela somente de consulta com todos os atalhos de teclado e gestos do mouse.
+
 ## 5. Atalhos
 
 | Tecla | Ação |
@@ -134,6 +141,8 @@ Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e
 | Ctrl+Z / Ctrl+Y | Desfazer / Refazer áreas |
 | Ctrl+E / Ctrl+Shift+E | Exportar / Exportação rápida |
 | Ctrl+R | Repetir último corte |
+| Ctrl+, | Preferências |
+| F1 | Atalhos |
 
 ## 6. Estrutura de pastas
 
@@ -173,10 +182,13 @@ smart-cutter/
 - [x] Perguntar entre manter pixels ou escalar em imagens de tamanho diferente (incluindo aplicar a todo o lote).
 - [x] Vários recortes numerados com carrossel na exportação, desfazer/refazer de áreas (`Ctrl+Z`/`Ctrl+Y`), `Delete` excluindo área ativa e `Ctrl+R` repetindo o último corte. Verificado por testes Vitest e Rust.
 
-### Passo 4: saída rápida, formatos e publicação *(pendente)*
+### Passo 4: saída rápida, formatos, preferências e publicação *(em andamento)*
 - [ ] Colar imagem da área de transferência (`Ctrl+V`).
-- [ ] Formatos de saída: PNG, WebP sem perdas e JPEG (com qualidade e aviso).
-- [ ] Padrão de nomes configurável (`{nome}_{indice}`, `{nome}_{linha}_{coluna}`, `{largura}x{altura}`).
+- [x] Preferências (`Editar > Preferências`, `Ctrl+,`) com tema (`Sistema`/`Escuro`/`Claro`), idioma (`Sistema`/`Português`/`English` via arquivos de tradução), fundo de transparência, tamanho da interface, pasta padrão, confirmação ao fechar, área salva em tamanho diferente, zoom ao abrir, abrir pasta após exportar e restaurar padrões.
+- [x] Formatos de saída: PNG, WebP sem perdas e JPEG (com qualidade e aviso).
+- [x] Padrão de nomes configurável (`{nome}`, `{indice}`, `{linha}`, `{coluna}`, `{largura}x{altura}`).
+- [x] Janela de consulta de atalhos (`Ajuda > Atalhos`, `F1`).
+- [ ] Verificar tema e idioma do sistema no Windows e no Linux na janela real *(depende de teste manual nos dois sistemas)*.
 - [ ] "Abrir com Smart Cutter" no botão direito do Windows e do Linux *(depende de teste manual nos dois sistemas)*.
 - [ ] Instaladores (`.exe`, AppImage, `.deb`), workflow do GitHub Actions e README *(depende de build/teste em máquina limpa)*.
 
