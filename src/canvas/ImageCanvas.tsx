@@ -161,15 +161,27 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
   const checkerPattern = useMemo(() => createCheckerboardPattern(), []);
 
-  // Measure container dynamically
+  // Measure container dynamically and keep fit accurate when viewport changes right after opening/switching image
+  const pendingFitRef = useRef(false);
+  useEffect(() => {
+    if (image) {
+      pendingFitRef.current = true;
+    }
+  }, [image?.path]);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const syncSize = (width: number, height: number) => {
-      setViewportSize({
-        width: Math.max(100, Math.floor(width)),
-        height: Math.max(100, Math.floor(height)),
-      });
+      const nextW = Math.max(100, Math.floor(width));
+      const nextH = Math.max(100, Math.floor(height));
+      const prev = useEditorStore.getState().viewportSize;
+      if (prev.width === nextW && prev.height === nextH) return;
+      setViewportSize({ width: nextW, height: nextH });
+      if (pendingFitRef.current && useEditorStore.getState().image) {
+        pendingFitRef.current = false;
+        useEditorStore.getState().fitToScreen();
+      }
     };
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
@@ -592,7 +604,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   return (
     <div
       ref={containerRef}
-      className="canvas-container"
+      className="canvas-viewport"
       style={{
         cursor: image ? (spacePressed ? "grab" : cursorStyle) : "default",
       }}

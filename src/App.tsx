@@ -76,6 +76,7 @@ interface LoadedAreaJson {
 
 function App() {
   const image = useEditorStore((s) => s.image);
+  const images = useEditorStore((s) => s.images);
   const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
@@ -84,6 +85,9 @@ function App() {
   const alphaThreshold = useEditorStore((s) => s.trim.alphaThreshold);
   const trimMargin = useEditorStore((s) => s.trim.margin);
   const toast = useEditorStore((s) => s.toast);
+
+  const setToolRailWidth = useEditorStore((s) => s.setToolRailWidth);
+  const setThumbStripHeight = useEditorStore((s) => s.setThumbStripHeight);
 
   const addImages = useEditorStore((s) => s.addImages);
   const requestCloseApp = useEditorStore((s) => s.requestCloseApp);
@@ -114,6 +118,60 @@ function App() {
   const setToast = useEditorStore((s) => s.setToast);
 
   const allowWindowCloseRef = useRef(false);
+  const workspaceRef = useRef<HTMLElement>(null);
+  const stageColumnRef = useRef<HTMLDivElement>(null);
+
+  const handleRailSplitterPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const target = e.currentTarget;
+      target.setPointerCapture(e.pointerId);
+      const startX = e.clientX;
+      const startWidth = useEditorStore.getState().toolRailWidth;
+      const wsWidth = workspaceRef.current?.getBoundingClientRect().width ?? 1000;
+      const maxAllowed = Math.max(40, wsWidth - 260);
+
+      const onMove = (ev: PointerEvent) => {
+        setToolRailWidth(startWidth + (ev.clientX - startX), maxAllowed);
+      };
+      const onUp = () => {
+        target.removeEventListener("pointermove", onMove);
+        target.removeEventListener("pointerup", onUp);
+        target.removeEventListener("pointercancel", onUp);
+      };
+      target.addEventListener("pointermove", onMove);
+      target.addEventListener("pointerup", onUp);
+      target.addEventListener("pointercancel", onUp);
+    },
+    [setToolRailWidth]
+  );
+
+  const handleThumbSplitterPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const target = e.currentTarget;
+      target.setPointerCapture(e.pointerId);
+      const startY = e.clientY;
+      const startHeight = useEditorStore.getState().thumbStripHeight;
+      const colHeight = stageColumnRef.current?.getBoundingClientRect().height ?? 600;
+      const maxAllowed = Math.max(44, Math.min(220, Math.floor(colHeight * 0.45)));
+
+      const onMove = (ev: PointerEvent) => {
+        setThumbStripHeight(startHeight + (startY - ev.clientY), maxAllowed);
+      };
+      const onUp = () => {
+        target.removeEventListener("pointermove", onMove);
+        target.removeEventListener("pointerup", onUp);
+        target.removeEventListener("pointercancel", onUp);
+      };
+      target.addEventListener("pointermove", onMove);
+      target.addEventListener("pointerup", onUp);
+      target.addEventListener("pointercancel", onUp);
+    },
+    [setThumbStripHeight]
+  );
 
   const destroyWindowNow = useCallback(async () => {
     allowWindowCloseRef.current = true;
@@ -1113,10 +1171,26 @@ function App() {
         onOpenExportModal={() => openExportModal("active")}
         onOpenBatchExportModal={() => openExportModal("batch")}
       />
-      <main className="workspace">
+      <main ref={workspaceRef} className="workspace">
         <ToolRail />
-        <div className="stage-column">
+        <div
+          className="layout-splitter is-vertical"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionar barra de ferramentas"
+          onPointerDown={handleRailSplitterPointerDown}
+        />
+        <div ref={stageColumnRef} className="stage-column">
           <ImageCanvas onOpenImageDialog={handleOpenImagesDialog} />
+          {images.length > 0 && (
+            <div
+              className="layout-splitter is-horizontal"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Redimensionar faixa de miniaturas"
+              onPointerDown={handleThumbSplitterPointerDown}
+            />
+          )}
           <ThumbnailStrip onAddImages={handleOpenImagesDialog} />
         </div>
       </main>

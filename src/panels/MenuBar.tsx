@@ -12,7 +12,7 @@ interface MenuBarProps {
   onLoadAreaJson: () => void;
 }
 
-type MenuId = "arquivo" | "editar" | "imagem";
+type MenuId = "arquivo" | "editar" | "imagem" | "exibir";
 
 export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenImages,
@@ -43,6 +43,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const rotateLeft = useEditorStore((s) => s.rotateLeft);
   const flipHorizontal = useEditorStore((s) => s.flipHorizontal);
   const flipVertical = useEditorStore((s) => s.flipVertical);
+  const resetLayout = useEditorStore((s) => s.resetLayout);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -270,6 +271,28 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   </span>
                   <span>Inverter vertical</span>
                 </span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-root">
+          <button
+            type="button"
+            className={`menu-trigger${openMenu === "exibir" ? " is-open" : ""}`}
+            onClick={() => setOpenMenu((m) => (m === "exibir" ? null : "exibir"))}
+            onMouseEnter={() => openMenu && setOpenMenu("exibir")}
+          >
+            Exibir
+          </button>
+          {openMenu === "exibir" && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(resetLayout)}
+              >
+                <span>Restaurar layout padrão</span>
               </button>
             </div>
           )}
