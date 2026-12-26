@@ -45,10 +45,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
 
-  const isMultiArea =
-    mode !== "batch" &&
-    (activeTool === "rectangle" || activeTool === "hand") &&
-    areas.length > 1;
+  const isSelectionActive =
+    activeTool === "rectangle" ||
+    activeTool === "ellipse" ||
+    activeTool === "lasso" ||
+    activeTool === "wand" ||
+    activeTool === "hand";
+
+  const isMultiArea = mode !== "batch" && isSelectionActive && areas.length > 1;
 
   useEffect(() => {
     if (isOpen) {
@@ -90,13 +94,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return computeSpriteGridPreview(orientedSize.width, orientedSize.height, sprite);
   }, [activeTool, orientedSize, sprite]);
 
-  const cropRectForPreview = useMemo(() => {
+  const cropAreaForPreview = useMemo(() => {
     if (mode === "batch") return selection;
-    if (activeTool === "trim") return trimPreviewBounds;
+    if (activeTool === "trim") return null;
     if (isMultiArea) return areas[safePreviewIndex] ?? null;
-    if (activeTool === "rectangle" || activeTool === "hand") return selection;
+    if (isSelectionActive) return selection;
     return null;
-  }, [activeTool, areas, isMultiArea, mode, safePreviewIndex, selection, trimPreviewBounds]);
+  }, [activeTool, areas, isMultiArea, isSelectionActive, mode, safePreviewIndex, selection]);
+
+  const cropRectForPreview = useMemo(() => {
+    if (activeTool === "trim") return trimPreviewBounds;
+    return cropAreaForPreview;
+  }, [activeTool, cropAreaForPreview, trimPreviewBounds]);
 
   // Draw cropped preview on canvas (visual preview only; Rust does actual lossless export)
   useEffect(() => {
@@ -169,6 +178,38 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
 
       ctx.imageSmoothingEnabled = scale < 2;
+      ctx.save();
+      // Visually clip preview to ellipse/polygon when single non-inverted shape
+      if (
+        cropAreaForPreview &&
+        !cropAreaForPreview.inverted &&
+        cropAreaForPreview.ops.length === 1
+      ) {
+        const sh = cropAreaForPreview.ops[0].shape;
+        if (sh.kind === "ellipse") {
+          ctx.beginPath();
+          ctx.ellipse(
+            dx + drawW / 2,
+            dy + drawH / 2,
+            Math.max(1, drawW / 2),
+            Math.max(1, drawH / 2),
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.clip();
+        } else if (sh.kind === "polygon" && sh.points.length >= 3) {
+          ctx.beginPath();
+          sh.points.forEach((p, idx) => {
+            const px = dx + (p.x - srcRect.x) * scale;
+            const py = dy + (p.y - srcRect.y) * scale;
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.closePath();
+          ctx.clip();
+        }
+      }
       ctx.drawImage(
         off,
         srcRect.x,
@@ -180,12 +221,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         drawW,
         drawH
       );
+      ctx.restore();
     };
     img.src = convertFileSrc(image.path);
     return () => {
       cancelled = true;
     };
-  }, [cropRectForPreview, flipH, flipV, image, isOpen, orientedSize, rotation]);
+  }, [cropAreaForPreview, cropRectForPreview, flipH, flipV, image, isOpen, orientedSize, rotation]);
 
   if (!isOpen) return null;
 
@@ -210,8 +252,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const singleRectOutOfBounds =
     !isBatch &&
     !isMultiArea &&
-    (activeTool === "rectangle" || activeTool === "hand") &&
+    isSelectionActive &&
     selection &&
+    !selection.inverted &&
     orientedSize &&
     !doesRectFitSize(selection, orientedSize);
 

@@ -7,14 +7,15 @@ import {
   requestDeleteArea,
 } from "./savedAreaDialog";
 import { SavedArea } from "../store/useEditorStore";
+import { makeRectArea } from "../tools/selection/selectionModel";
 
 const SAMPLE_MULTI: SavedArea = {
   id: "set-1",
   name: "HUD Completo",
   areas: [
-    { x: 0, y: 0, width: 100, height: 40 },
-    { x: 200, y: 0, width: 80, height: 40 },
-    { x: 0, y: 500, width: 300, height: 60 },
+    makeRectArea({ x: 0, y: 0, width: 100, height: 40 }),
+    makeRectArea({ x: 200, y: 0, width: 80, height: 40 }),
+    makeRectArea({ x: 0, y: 500, width: 300, height: 60 }),
   ],
   sourceWidth: 1920,
   sourceHeight: 1080,

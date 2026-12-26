@@ -1,6 +1,9 @@
 pub mod naming;
 
-use image::{DynamicImage, ImageFormat, ImageReader};
+use crate::mask::{
+    self, PixelEditOp, SelectionCombineOp, SelectionOp, SelectionShape,
+};
+use image::{DynamicImage, ImageFormat, ImageReader, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -20,6 +23,14 @@ pub struct CropRecipe {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub ops: Vec<SelectionOp>,
+    #[serde(default)]
+    pub inverted: bool,
+    #[serde(default)]
+    pub feather: f32,
+    #[serde(default)]
+    pub pixel_edits: Vec<PixelEditOp>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,16 +42,22 @@ pub struct ExportResult {
     pub height: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CropArea {
     pub x: u32,
     pub y: u32,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub ops: Vec<SelectionOp>,
+    #[serde(default)]
+    pub inverted: bool,
+    #[serde(default)]
+    pub feather: f32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedAreaJson {
     pub areas: Vec<CropArea>,
@@ -111,6 +128,8 @@ pub struct MultiCropRecipe {
     #[serde(default)]
     pub flip_v: bool,
     pub areas: Vec<CropArea>,
+    #[serde(default)]
+    pub pixel_edits: Vec<PixelEditOp>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,6 +149,12 @@ pub struct BatchCropItem {
     pub height: u32,
     #[serde(default)]
     pub area_index: Option<u32>,
+    #[serde(default)]
+    pub ops: Vec<SelectionOp>,
+    #[serde(default)]
+    pub inverted: bool,
+    #[serde(default)]
+    pub feather: f32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -167,6 +192,9 @@ pub fn load_area_json(path: &Path) -> Result<SavedAreaJson, String> {
                 y: l.y,
                 width: l.width,
                 height: l.height,
+                ops: Vec::new(),
+                inverted: false,
+                feather: 0.0,
             }],
             source_width: l.source_width,
             source_height: l.source_height,
@@ -315,20 +343,28 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
 
     for (idx, area) in recipe.areas.iter().enumerate() {
         let num = idx + 1;
-        if area.width == 0 || area.height == 0 {
+        if !area.inverted && (area.width == 0 || area.height == 0) {
             skipped.push(format!("Área #{num}: tamanho inválido"));
             continue;
         }
-        let end_x = area.x.saturating_add(area.width);
-        let end_y = area.y.saturating_add(area.height);
-        if end_x > img_w || end_y > img_h {
-            skipped.push(format!(
-                "Área #{num}: ultrapassa os limites da imagem ({img_w}×{img_h})"
-            ));
-            continue;
+        if !area.inverted {
+            let end_x = area.x.saturating_add(area.width);
+            let end_y = area.y.saturating_add(area.height);
+            if end_x > img_w || end_y > img_h {
+                skipped.push(format!(
+                    "Área #{num}: ultrapassa os limites da imagem ({img_w}×{img_h})"
+                ));
+                continue;
+            }
         }
 
-        let cropped = oriented.crop_imm(area.x, area.y, area.width, area.height);
+        let cropped = match extract_masked_crop(&oriented, area, &recipe.pixel_edits) {
+            Ok(img) => img,
+            Err(reason) => {
+                skipped.push(format!("Área #{num}: {reason}"));
+                continue;
+            }
+        };
         let base_name = format!("{sanitized_base}_{num:03}");
         let out_path = naming::resolve_unique_path(output_dir, &base_name, "png", Some(source_path));
         cropped
@@ -417,7 +453,26 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             continue;
         }
 
-        let cropped = oriented.crop_imm(item.x, item.y, item.width, item.height);
+        let area = CropArea {
+            x: item.x,
+            y: item.y,
+            width: item.width,
+            height: item.height,
+            ops: item.ops.clone(),
+            inverted: item.inverted,
+            feather: item.feather,
+        };
+        let cropped = match extract_masked_crop(&oriented, &area, &[]) {
+            Ok(img) => img,
+            Err(reason) => {
+                skipped.push(BatchCropSkipped {
+                    source_path: item.source_path.clone(),
+                    file_name,
+                    reason,
+                });
+                continue;
+            }
+        };
         let stem = src_path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -474,8 +529,122 @@ pub fn apply_lossless_transform(
     Ok(transformed)
 }
 
+fn is_plain_rect_area(area: &CropArea) -> bool {
+    if area.inverted || area.feather > 0.0 {
+        return false;
+    }
+    if area.ops.is_empty() {
+        return true;
+    }
+    if area.ops.len() == 1 {
+        if let SelectionOp {
+            op: SelectionCombineOp::Replace,
+            shape:
+                SelectionShape::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+        } = area.ops[0]
+        {
+            return x == area.x && y == area.y && width == area.width && height == area.height;
+        }
+    }
+    false
+}
+
+/// Extracts a crop from `oriented` applying optional non-destructive `pixel_edits`
+/// and arbitrary shape masks (ellipse, lasso polygon, magic wand, add/subtract, invert, feather).
+pub fn extract_masked_crop(
+    oriented: &DynamicImage,
+    area: &CropArea,
+    pixel_edits: &[PixelEditOp],
+) -> Result<DynamicImage, String> {
+    let (img_w, img_h) = (oriented.width(), oriented.height());
+
+    if pixel_edits.is_empty() && is_plain_rect_area(area) {
+        if area.width == 0 || area.height == 0 {
+            return Err("A área de corte precisa ter largura e altura maiores que zero.".to_string());
+        }
+        let end_x = area
+            .x
+            .checked_add(area.width)
+            .ok_or_else(|| "Coordenada X fora dos limites.".to_string())?;
+        let end_y = area
+            .y
+            .checked_add(area.height)
+            .ok_or_else(|| "Coordenada Y fora dos limites.".to_string())?;
+        if end_x > img_w || end_y > img_h {
+            return Err(format!(
+                "Área de corte ({}, {} + {}x{}) ultrapassa os limites da imagem ({}x{}).",
+                area.x, area.y, area.width, area.height, img_w, img_h
+            ));
+        }
+        return Ok(oriented.crop_imm(area.x, area.y, area.width, area.height));
+    }
+
+    let mut working = oriented.to_rgba8();
+    if !pixel_edits.is_empty() {
+        mask::apply_pixel_edits(&mut working, pixel_edits);
+    }
+
+    let effective_ops: Vec<SelectionOp> = if area.ops.is_empty() {
+        vec![SelectionOp {
+            op: SelectionCombineOp::Replace,
+            shape: SelectionShape::Rect {
+                x: area.x,
+                y: area.y,
+                width: area.width,
+                height: area.height,
+            },
+        }]
+    } else {
+        area.ops.clone()
+    };
+
+    let alpha_mask = mask::rasterize_mask(&working, &effective_ops, area.inverted, area.feather);
+
+    let (cx, cy, cw, ch) = if area.inverted {
+        (0, 0, img_w, img_h)
+    } else if area.width > 0
+        && area.height > 0
+        && area.x.saturating_add(area.width) <= img_w
+        && area.y.saturating_add(area.height) <= img_h
+        && area.feather <= 0.0
+    {
+        (area.x, area.y, area.width, area.height)
+    } else {
+        mask::compute_mask_bounds(&alpha_mask, img_w, img_h)
+            .ok_or_else(|| "A máscara resultante está vazia.".to_string())?
+    };
+
+    let mut out = RgbaImage::new(cw, ch);
+    let stride = img_w as usize;
+
+    for y in 0..ch {
+        let sy = cy + y;
+        let row = (sy as usize) * stride;
+        for x in 0..cw {
+            let sx = cx + x;
+            let m = alpha_mask[row + (sx as usize)];
+            if m == 0 {
+                out.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+            } else {
+                let mut px = *working.get_pixel(sx, sy);
+                if m < 255 {
+                    px[3] = (((px[3] as u32) * (m as u32) + 127) / 255) as u8;
+                }
+                out.put_pixel(x, y, px);
+            }
+        }
+    }
+
+    Ok(DynamicImage::ImageRgba8(out))
+}
+
 pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> {
-    if recipe.width == 0 || recipe.height == 0 {
+    if !recipe.inverted && (recipe.width == 0 || recipe.height == 0) {
         return Err("A área de corte precisa ter largura e altura maiores que zero.".to_string());
     }
 
@@ -503,25 +672,16 @@ pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> 
         .map_err(|e| format!("Erro ao decodificar imagem original: {e}"))?;
 
     let oriented = apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)?;
-    let (img_w, img_h) = (oriented.width(), oriented.height());
-
-    let end_x = recipe
-        .x
-        .checked_add(recipe.width)
-        .ok_or_else(|| "Coordenada X fora dos limites.".to_string())?;
-    let end_y = recipe
-        .y
-        .checked_add(recipe.height)
-        .ok_or_else(|| "Coordenada Y fora dos limites.".to_string())?;
-
-    if end_x > img_w || end_y > img_h {
-        return Err(format!(
-            "Área de corte ({}, {} + {}x{}) ultrapassa os limites da imagem ({}x{}).",
-            recipe.x, recipe.y, recipe.width, recipe.height, img_w, img_h
-        ));
-    }
-
-    let cropped = oriented.crop_imm(recipe.x, recipe.y, recipe.width, recipe.height);
+    let area = CropArea {
+        x: recipe.x,
+        y: recipe.y,
+        width: recipe.width,
+        height: recipe.height,
+        ops: recipe.ops.clone(),
+        inverted: recipe.inverted,
+        feather: recipe.feather,
+    };
+    let cropped = extract_masked_crop(&oriented, &area, &recipe.pixel_edits)?;
 
     let default_stem = source_path
         .file_stem()
@@ -581,6 +741,18 @@ mod tests {
         img
     }
 
+    fn plain_area(x: u32, y: u32, width: u32, height: u32) -> CropArea {
+        CropArea {
+            x,
+            y,
+            width,
+            height,
+            ops: Vec::new(),
+            inverted: false,
+            feather: 0.0,
+        }
+    }
+
     #[test]
     fn exported_pixels_are_identical_to_original_and_original_is_untouched() {
         let dir = tempdir().unwrap();
@@ -603,6 +775,10 @@ mod tests {
             y: 4,
             width: 12,
             height: 10,
+            ops: Vec::new(),
+            inverted: false,
+            feather: 0.0,
+            pixel_edits: Vec::new(),
         };
 
         let result = crop_and_export_png(&recipe).unwrap();
@@ -655,6 +831,10 @@ mod tests {
                 y: 1,
                 width: 4,
                 height: 4,
+                ops: Vec::new(),
+                inverted: false,
+                feather: 0.0,
+                pixel_edits: Vec::new(),
             };
             let res = crop_and_export_png(&recipe).unwrap();
             let exported = image::open(&res.output_path).unwrap().to_rgba8();
@@ -689,6 +869,10 @@ mod tests {
             y: 0,
             width: 8,
             height: 8,
+            ops: Vec::new(),
+            inverted: false,
+            feather: 0.0,
+            pixel_edits: Vec::new(),
         };
         let res1 = crop_and_export_png(&recipe1).unwrap();
         assert_eq!(res1.file_name, "sprite_001.png");
@@ -725,6 +909,10 @@ mod tests {
             y: 0,
             width: 5,
             height: 4,
+            ops: Vec::new(),
+            inverted: false,
+            feather: 0.0,
+            pixel_edits: Vec::new(),
         };
         assert!(crop_and_export_png(&bad_bounds).is_err());
 
@@ -783,6 +971,10 @@ mod tests {
                 y: 1,
                 width: 5,
                 height: 4,
+                ops: Vec::new(),
+                inverted: false,
+                feather: 0.0,
+                pixel_edits: Vec::new(),
             };
             let res = crop_and_export_png(&recipe).unwrap();
             let exported = image::open(&res.output_path).unwrap().to_rgba8();
@@ -805,8 +997,8 @@ mod tests {
         let json_path = dir.path().join("areas_heroi.json");
         let area = SavedAreaJson {
             areas: vec![
-                CropArea { x: 120, y: 80, width: 256, height: 128 },
-                CropArea { x: 400, y: 200, width: 64, height: 64 },
+                plain_area(120, 80, 256, 128),
+                plain_area(400, 200, 64, 64),
             ],
             source_width: 1000,
             source_height: 1000,
@@ -824,10 +1016,7 @@ mod tests {
         .unwrap();
         let loaded_legacy = load_area_json(&legacy_path).unwrap();
         assert_eq!(loaded_legacy.areas.len(), 1);
-        assert_eq!(
-            loaded_legacy.areas[0],
-            CropArea { x: 10, y: 20, width: 30, height: 40 }
-        );
+        assert_eq!(loaded_legacy.areas[0], plain_area(10, 20, 30, 40));
         assert_eq!(loaded_legacy.source_width, 500);
         assert_eq!(loaded_legacy.source_height, 500);
     }
@@ -888,10 +1077,11 @@ mod tests {
             flip_h: false,
             flip_v: false,
             areas: vec![
-                CropArea { x: 0, y: 0, width: 10, height: 10 },
-                CropArea { x: 12, y: 8, width: 14, height: 12 },
-                CropArea { x: 25, y: 20, width: 10, height: 15 },
+                plain_area(0, 0, 10, 10),
+                plain_area(12, 8, 14, 12),
+                plain_area(25, 20, 10, 15),
             ],
+            pixel_edits: Vec::new(),
         };
 
         let first = export_multi_crop_png(&recipe).unwrap();
@@ -943,6 +1133,9 @@ mod tests {
                     width: 10,
                     height: 10,
                     area_index: None,
+                    ops: Vec::new(),
+                    inverted: false,
+                    feather: 0.0,
                 },
                 BatchCropItem {
                     source_path: invalid.to_string_lossy().to_string(),
@@ -951,6 +1144,9 @@ mod tests {
                     width: 10,
                     height: 10,
                     area_index: None,
+                    ops: Vec::new(),
+                    inverted: false,
+                    feather: 0.0,
                 },
                 BatchCropItem {
                     source_path: valid2.to_string_lossy().to_string(),
@@ -959,6 +1155,9 @@ mod tests {
                     width: 20,
                     height: 20,
                     area_index: None,
+                    ops: Vec::new(),
+                    inverted: false,
+                    feather: 0.0,
                 },
             ],
         };
@@ -973,5 +1172,121 @@ mod tests {
         let out2 = image::open(&res.exported_files[1]).unwrap().to_rgba8();
         assert_eq!(out1.dimensions(), (10, 10));
         assert_eq!(out2.dimensions(), (20, 20));
+    }
+
+    #[test]
+    fn circular_crop_exports_transparent_corners_and_exact_inner_pixels() {
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("circulo_src.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let original = RgbaImage::from_pixel(30, 30, Rgba([180, 60, 220, 255]));
+        original.save(&src_path).unwrap();
+        let bytes_before = fs::read(&src_path).unwrap();
+
+        let recipe = CropRecipe {
+            source_path: src_path.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            output_name: Some("circulo".to_string()),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            x: 5,
+            y: 5,
+            width: 20,
+            height: 20,
+            ops: vec![SelectionOp {
+                op: SelectionCombineOp::Replace,
+                shape: SelectionShape::Ellipse {
+                    x: 5,
+                    y: 5,
+                    width: 20,
+                    height: 20,
+                },
+            }],
+            inverted: false,
+            feather: 0.0,
+            pixel_edits: Vec::new(),
+        };
+
+        let res = crop_and_export_png(&recipe).unwrap();
+        let exported = image::open(&res.output_path).unwrap().to_rgba8();
+        assert_eq!(exported.dimensions(), (20, 20));
+        // Corners must be transparent
+        assert_eq!(exported.get_pixel(0, 0)[3], 0);
+        assert_eq!(exported.get_pixel(19, 0)[3], 0);
+        assert_eq!(exported.get_pixel(0, 19)[3], 0);
+        assert_eq!(exported.get_pixel(19, 19)[3], 0);
+        // Center pixel must match original exactly
+        assert_eq!(*exported.get_pixel(10, 10), Rgba([180, 60, 220, 255]));
+        // Original on disk untouched
+        assert_eq!(bytes_before, fs::read(&src_path).unwrap());
+    }
+
+    #[test]
+    fn pixel_edits_erase_and_wand_crop_preserve_original_on_disk() {
+        use crate::mask::{PixelEditMode, PixelEditOp};
+
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("edit_src.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let mut original = RgbaImage::from_pixel(20, 20, Rgba([20, 140, 240, 255]));
+        for y in 0..10 {
+            for x in 0..10 {
+                original.put_pixel(x, y, Rgba([240, 50, 50, 255]));
+            }
+        }
+        original.save(&src_path).unwrap();
+        let bytes_before = fs::read(&src_path).unwrap();
+
+        // Erase a 4x4 hole inside the red quadrant, then crop the red quadrant with Magic Wand
+        let recipe = CropRecipe {
+            source_path: src_path.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            output_name: Some("wand_erased".to_string()),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            x: 0,
+            y: 0,
+            width: 10,
+            height: 10,
+            ops: vec![SelectionOp {
+                op: SelectionCombineOp::Replace,
+                shape: SelectionShape::Wand {
+                    seed_x: 1,
+                    seed_y: 1,
+                    tolerance: 5,
+                    contiguous: true,
+                },
+            }],
+            inverted: false,
+            feather: 0.0,
+            pixel_edits: vec![PixelEditOp {
+                mode: PixelEditMode::Erase,
+                ops: vec![SelectionOp {
+                    op: SelectionCombineOp::Replace,
+                    shape: SelectionShape::Rect {
+                        x: 4,
+                        y: 4,
+                        width: 4,
+                        height: 4,
+                    },
+                }],
+                inverted: false,
+                feather: 0.0,
+            }],
+        };
+
+        let res = crop_and_export_png(&recipe).unwrap();
+        let exported = image::open(&res.output_path).unwrap().to_rgba8();
+        assert_eq!(*exported.get_pixel(1, 1), Rgba([240, 50, 50, 255]));
+        // Erased hole is transparent
+        assert_eq!(exported.get_pixel(5, 5)[3], 0);
+        // Original on disk is 100% untouched
+        assert_eq!(bytes_before, fs::read(&src_path).unwrap());
     }
 }
