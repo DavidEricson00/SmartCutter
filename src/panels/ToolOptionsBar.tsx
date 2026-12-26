@@ -22,7 +22,11 @@ import {
 import { useT } from "../i18n";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { clampRectToBounds, getOrientedSize } from "../tools/rectangle/rectMath";
-import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
+import {
+  computeSpriteGridPreview,
+  isSpriteGridDenseAtZoom,
+  MAX_SAFE_SPRITE_CELLS,
+} from "../tools/sprite/spriteMath";
 
 interface ToolOptionsBarProps {
   onOpenExportModal: () => void;
@@ -38,6 +42,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   const images = useEditorStore((s) => s.images);
   const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
+  const zoom = useEditorStore((s) => s.zoom);
   const areas = useEditorStore((s) => s.areas);
   const activeAreaIndex = useEditorStore((s) => s.activeAreaIndex);
   const selection = useEditorStore((s) => s.selection);
@@ -130,7 +135,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
           : t("options.sprite.filesCount", { count: spriteCount.nonEmptyCells });
       }
     }
-    return t("options.sprite.filesCount", { count: spritePreview.cells.length });
+    return t("options.sprite.filesCount", { count: spritePreview.totalCells });
   };
 
   return (
@@ -420,19 +425,47 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
           {spritePreview && !spritePreview.error && (
             <>
               <div className="bar-divider" />
-              <span className="options-summary">
-                {spriteFileCountLabel()} ({spritePreview.cellWidth}×{spritePreview.cellHeight} px)
-              </span>
-              {!spritePreview.isExact && (
-                <span className="options-warning" title={t("options.sprite.remainderTitle")}>
+              {spritePreview.exceedsSafeLimit ? (
+                <span
+                  className="options-warning"
+                  title={t("options.sprite.tooManyCellsTitle", {
+                    max: MAX_SAFE_SPRITE_CELLS,
+                  })}
+                >
                   <AlertTriangle size={12} />
                   <span>
-                    {t("options.sprite.remainder", {
-                      x: spritePreview.remainderX,
-                      y: spritePreview.remainderY,
+                    {t("options.sprite.tooManyCells", {
+                      count: spritePreview.totalCells,
+                      max: MAX_SAFE_SPRITE_CELLS,
                     })}
                   </span>
                 </span>
+              ) : (
+                <>
+                  <span className="options-summary">
+                    {spriteFileCountLabel()} ({spritePreview.cellWidth}×{spritePreview.cellHeight} px)
+                  </span>
+                  {isSpriteGridDenseAtZoom(spritePreview, zoom) && (
+                    <span
+                      className="options-warning"
+                      title={t("options.sprite.denseGridTitle")}
+                    >
+                      <AlertTriangle size={12} />
+                      <span>{t("options.sprite.denseGrid")}</span>
+                    </span>
+                  )}
+                  {!spritePreview.isExact && (
+                    <span className="options-warning" title={t("options.sprite.remainderTitle")}>
+                      <AlertTriangle size={12} />
+                      <span>
+                        {t("options.sprite.remainder", {
+                          x: spritePreview.remainderX,
+                          y: spritePreview.remainderY,
+                        })}
+                      </span>
+                    </span>
+                  )}
+                </>
               )}
             </>
           )}
@@ -448,7 +481,11 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
           <button
             type="button"
             className="btn-flat btn-accent-solid"
-            disabled={!image || Boolean(spritePreview?.error)}
+            disabled={
+              !image ||
+              Boolean(spritePreview?.error) ||
+              Boolean(spritePreview?.exceedsSafeLimit)
+            }
             onClick={onOpenExportModal}
             title={t("options.exportTitle")}
           >

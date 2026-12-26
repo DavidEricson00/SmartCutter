@@ -101,6 +101,10 @@ export const en: Record<TranslationKey, string> = {
   "options.sprite.filesCountSkipped": "{count} file(s) ({skipped} empty)",
   "options.sprite.remainder": "Remainder {x}×{y} px",
   "options.sprite.remainderTitle": "Not evenly divisible",
+  "options.sprite.tooManyCells": "{count} cells (limit {max}). Increase cell size.",
+  "options.sprite.tooManyCellsTitle": "Safe limit of {max} cells to prevent freezes and excessive files",
+  "options.sprite.denseGrid": "Zoom in to see grid",
+  "options.sprite.denseGridTitle": "Cells are too small at this zoom; showing outer bounds only",
 
   "options.trim.threshold": "Alpha threshold",
   "options.trim.thresholdTitle": "Opacity threshold",

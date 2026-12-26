@@ -5,6 +5,7 @@ import {
   Layer,
   Line,
   Rect as KonvaRect,
+  Shape,
   Stage,
   Text as KonvaText,
 } from "react-konva";
@@ -35,7 +36,10 @@ import {
   resizeRectByHandle,
   screenToImagePoint,
 } from "../tools/rectangle/rectMath";
-import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
+import {
+  computeSpriteGridPreview,
+  isSpriteGridDenseAtZoom,
+} from "../tools/sprite/spriteMath";
 import { MipmapPyramid } from "./imageMipmap";
 
 interface ImageCanvasProps {
@@ -937,21 +941,99 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   );
                 })}
 
-              {/* Sprite Sheet Grid Preview */}
+              {/* Sprite Sheet Grid Preview (single viewport-culled Shape for O(visible) speed) */}
               {activeTool === "sprite" && spritePreview && !spritePreview.error && (
                 <Group listening={false}>
-                  {spritePreview.cells.map((cell, idx) => (
-                    <KonvaRect
-                      key={idx}
-                      x={cell.x}
-                      y={cell.y}
-                      width={cell.width}
-                      height={cell.height}
-                      stroke="rgba(56, 189, 248, 0.9)"
-                      strokeWidth={1 / zoom}
-                      perfectDrawEnabled={false}
-                    />
-                  ))}
+                  <Shape
+                    listening={false}
+                    perfectDrawEnabled={false}
+                    sceneFunc={(ctx) => {
+                      const {
+                        startX,
+                        startY,
+                        columns,
+                        rows,
+                        cellWidth,
+                        cellHeight,
+                        spacing,
+                        exceedsSafeLimit,
+                      } = spritePreview;
+                      const stepX = cellWidth + spacing;
+                      const stepY = cellHeight + spacing;
+                      const usedW = columns * cellWidth + (columns - 1) * spacing;
+                      const usedH = rows * cellHeight + (rows - 1) * spacing;
+
+                      ctx.lineWidth = 1 / zoom;
+                      ctx.strokeStyle = exceedsSafeLimit
+                        ? "rgba(245, 158, 11, 0.9)"
+                        : "rgba(56, 189, 248, 0.9)";
+
+                      // When cells are smaller than 4 screen px (or exceed safe limit),
+                      // draw only the outer grid area outline so the image stays visible and responsive.
+                      if (exceedsSafeLimit || isSpriteGridDenseAtZoom(spritePreview, zoom)) {
+                        ctx.beginPath();
+                        ctx.setLineDash([6 / zoom, 4 / zoom]);
+                        ctx.rect(startX, startY, usedW, usedH);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                        return;
+                      }
+
+                      // Viewport culling in image coordinates
+                      const viewLeft = -stagePos.x / zoom;
+                      const viewTop = -stagePos.y / zoom;
+                      const viewRight = (viewportSize.width - stagePos.x) / zoom;
+                      const viewBottom = (viewportSize.height - stagePos.y) / zoom;
+
+                      const firstCol = Math.max(
+                        0,
+                        Math.floor((viewLeft - startX) / stepX)
+                      );
+                      const lastCol = Math.min(
+                        columns - 1,
+                        Math.ceil((viewRight - startX) / stepX)
+                      );
+                      const firstRow = Math.max(
+                        0,
+                        Math.floor((viewTop - startY) / stepY)
+                      );
+                      const lastRow = Math.min(
+                        rows - 1,
+                        Math.ceil((viewBottom - startY) / stepY)
+                      );
+
+                      if (firstCol > lastCol || firstRow > lastRow) return;
+
+                      ctx.beginPath();
+                      if (spacing === 0) {
+                        // Draw shared grid lines instead of 4 borders per cell
+                        const xMin = startX + firstCol * cellWidth;
+                        const xMax = startX + (lastCol + 1) * cellWidth;
+                        const yMin = startY + firstRow * cellHeight;
+                        const yMax = startY + (lastRow + 1) * cellHeight;
+
+                        for (let c = firstCol; c <= lastCol + 1; c++) {
+                          const x = startX + c * cellWidth;
+                          ctx.moveTo(x, yMin);
+                          ctx.lineTo(x, yMax);
+                        }
+                        for (let r = firstRow; r <= lastRow + 1; r++) {
+                          const y = startY + r * cellHeight;
+                          ctx.moveTo(xMin, y);
+                          ctx.lineTo(xMax, y);
+                        }
+                      } else {
+                        for (let r = firstRow; r <= lastRow; r++) {
+                          const y = startY + r * stepY;
+                          for (let c = firstCol; c <= lastCol; c++) {
+                            const x = startX + c * stepX;
+                            ctx.rect(x, y, cellWidth, cellHeight);
+                          }
+                        }
+                      }
+                      ctx.stroke();
+                    }}
+                  />
                   {!spritePreview.isExact && (
                     <KonvaRect
                       x={0}
@@ -961,6 +1043,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                       stroke="#f59e0b"
                       strokeWidth={2 / zoom}
                       dash={[6 / zoom, 4 / zoom]}
+                      listening={false}
                       perfectDrawEnabled={false}
                     />
                   )}

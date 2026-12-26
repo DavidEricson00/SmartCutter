@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+pub const MAX_SAFE_SPRITE_CELLS: usize = 10_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SpriteGridMode {
@@ -252,7 +254,14 @@ pub fn compute_sprite_grid(
         return Err("Nenhuma célula cabe na imagem com os parâmetros atuais.".to_string());
     }
 
-    let mut cells = Vec::with_capacity((cols * rws) as usize);
+    let total_cells = (cols as u64).saturating_mul(rws as u64);
+    if total_cells > MAX_SAFE_SPRITE_CELLS as u64 {
+        return Err(format!(
+            "A grade gera {total_cells} células (limite seguro: {MAX_SAFE_SPRITE_CELLS}). Aumente o tamanho da célula ou reduza colunas e linhas."
+        ));
+    }
+
+    let mut cells = Vec::with_capacity(total_cells as usize);
     let mut index = 1u32;
     for row in 0..rws {
         for col in 0..cols {
@@ -284,11 +293,19 @@ pub fn compute_sprite_grid(
 }
 
 fn is_cell_empty(rgba: &image::RgbaImage, cell: &SpriteCell) -> bool {
+    let stride = (rgba.width() as usize) * 4;
+    let raw = rgba.as_raw();
+    let x_start = (cell.x as usize) * 4 + 3;
+    let x_end = ((cell.x + cell.width) as usize) * 4 + 3;
     for y in cell.y..(cell.y + cell.height) {
-        for x in cell.x..(cell.x + cell.width) {
-            if rgba.get_pixel(x, y)[3] > 0 {
+        let row_offset = (y as usize) * stride;
+        let mut idx = row_offset + x_start;
+        let row_end = row_offset + x_end;
+        while idx < row_end {
+            if raw[idx] > 0 {
                 return false;
             }
+            idx += 4;
         }
     }
     true
@@ -581,5 +598,42 @@ mod tests {
         assert_eq!(res.rows, 1);
         let cell0 = image::open(&res.exported_files[0]).unwrap().to_rgba8();
         assert_eq!(*cell0.get_pixel(0, 0), Rgba([123, 45, 67, 255]));
+    }
+
+    #[test]
+    fn rejects_excessive_cell_count_on_8000x8000_without_allocating_cells() {
+        let err = compute_sprite_grid(
+            8000,
+            8000,
+            SpriteGridMode::Cell,
+            16,
+            16,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+        )
+        .unwrap_err();
+        assert!(err.contains("250000"));
+        assert!(err.contains("10000"));
+
+        // Exactly at the safe limit (80x80 on 8000x8000 = 10,000 cells) succeeds
+        let ok = compute_sprite_grid(
+            8000,
+            8000,
+            SpriteGridMode::Cell,
+            80,
+            80,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(ok.cells.len(), MAX_SAFE_SPRITE_CELLS);
     }
 }

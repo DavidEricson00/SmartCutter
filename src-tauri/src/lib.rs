@@ -72,13 +72,17 @@ fn sanitize_name(name: String) -> String {
 }
 
 #[tauri::command]
-fn count_sprite_cells(request: SpriteCountRequest) -> Result<SpriteCountResult, String> {
-    sprite::count_sprite_cells(&request)
+async fn count_sprite_cells(request: SpriteCountRequest) -> Result<SpriteCountResult, String> {
+    tauri::async_runtime::spawn_blocking(move || sprite::count_sprite_cells(&request))
+        .await
+        .map_err(|e| format!("Erro ao contar células: {e}"))?
 }
 
 #[tauri::command]
-fn export_sprite_sheet(recipe: SpriteRecipe) -> Result<SpriteExportResult, String> {
-    sprite::export_sprite_sheet(&recipe)
+async fn export_sprite_sheet(recipe: SpriteRecipe) -> Result<SpriteExportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || sprite::export_sprite_sheet(&recipe))
+        .await
+        .map_err(|e| format!("Erro ao exportar grade de sprites: {e}"))?
 }
 
 #[tauri::command]
