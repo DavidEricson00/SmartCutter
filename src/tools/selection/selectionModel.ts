@@ -37,6 +37,7 @@ export interface SelectionArea {
   height: number;
   ops: SelectionOp[];
   inverted: boolean;
+  expand: number;
   feather: number;
 }
 
@@ -46,6 +47,7 @@ export interface PixelEditOp {
   mode: PixelEditMode;
   ops: SelectionOp[];
   inverted: boolean;
+  expand: number;
   feather: number;
 }
 
@@ -57,6 +59,7 @@ export function makeRectArea(rect: Rect, feather = 0): SelectionArea {
     height: rect.height,
     ops: [{ op: "replace", shape: { kind: "rect", ...rect } }],
     inverted: false,
+    expand: 0,
     feather,
   };
 }
@@ -69,6 +72,7 @@ export function makeEllipseArea(rect: Rect, feather = 0): SelectionArea {
     height: rect.height,
     ops: [{ op: "replace", shape: { kind: "ellipse", ...rect } }],
     inverted: false,
+    expand: 0,
     feather,
   };
 }
@@ -136,6 +140,7 @@ export function normalizeSelectionArea(
     height: raw.height,
     ops,
     inverted: Boolean(raw.inverted),
+    expand: typeof raw.expand === "number" ? Math.round(raw.expand) : 0,
     feather: typeof raw.feather === "number" && raw.feather > 0 ? raw.feather : 0,
   };
 }
@@ -161,6 +166,7 @@ export function combineSelectionArea(
       ...clampRectToBounds(shapeBounds, imgBounds),
       ops: [{ op: "replace", shape }],
       inverted: false,
+      expand: 0,
       feather,
     };
   }
@@ -179,6 +185,7 @@ export function combineSelectionArea(
     ...nextBounds,
     ops: [...existing.ops, { op, shape }],
     inverted: existing.inverted,
+    expand: existing.expand,
     feather: existing.feather,
   };
 }

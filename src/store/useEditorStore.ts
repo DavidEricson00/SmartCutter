@@ -24,6 +24,7 @@ import {
   rotateSelectionArea90CCW,
   rotateSelectionArea90CW,
   SelectionArea,
+  SelectionCombineOp,
   transformPixelEdits90CCW,
   transformPixelEdits90CW,
   transformPixelEditsFlipH,
@@ -153,6 +154,23 @@ export type ActiveTool =
 
 export type LassoMode = "freehand" | "polygon";
 export type ExportModalMode = "active" | "batch";
+export type SelectionModifyModal = "expand" | "contract" | "feather" | null;
+
+export function isAnyModalOpen(state: {
+  exportModalOpen: boolean;
+  savedAreasModalOpen: boolean;
+  sizeMismatchPrompt: SizeMismatchPrompt | null;
+  closeQueue: CloseQueueState | null;
+  selectionModifyModal: SelectionModifyModal;
+}): boolean {
+  return (
+    state.exportModalOpen ||
+    state.savedAreasModalOpen ||
+    state.sizeMismatchPrompt !== null ||
+    state.closeQueue !== null ||
+    state.selectionModifyModal !== null
+  );
+}
 
 const MAX_HISTORY = 50;
 const STORAGE_OUTPUT_DIR_KEY = "smart-cutter.outputDir";
@@ -335,9 +353,10 @@ interface EditorState {
   activeImageIndex: number;
   image: ImageInfo | null;
   activeTool: ActiveTool;
+  selectionMode: SelectionCombineOp;
+  selectionModifyModal: SelectionModifyModal;
   lassoMode: LassoMode;
   wand: WandSettings;
-  wandPreview: WandPreviewOverlay | null;
   wandLoading: boolean;
   selectionFeather: number;
   rotation: Rotation;
@@ -387,11 +406,13 @@ interface EditorState {
   markExported: (paths: string[]) => void;
   clearImage: () => void;
   setActiveTool: (tool: ActiveTool) => void;
+  setSelectionMode: (mode: SelectionCombineOp) => void;
+  setSelectionModifyModal: (modal: SelectionModifyModal) => void;
   setLassoMode: (mode: LassoMode) => void;
   updateWand: (patch: Partial<WandSettings>) => void;
-  setWandPreview: (overlay: WandPreviewOverlay | null) => void;
   setWandLoading: (loading: boolean) => void;
   setSelectionFeather: (feather: number) => void;
+  adjustActiveSelectionExpand: (delta: number) => void;
   rotateRight: () => void;
   rotateLeft: () => void;
   flipHorizontal: () => void;
@@ -442,9 +463,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeImageIndex: -1,
   image: null,
   activeTool: "rectangle",
+  selectionMode: "replace",
+  selectionModifyModal: null,
   lassoMode: "freehand",
   wand: { tolerance: 24, contiguous: true },
-  wandPreview: null,
   wandLoading: false,
   selectionFeather: 0,
   rotation: 0,
@@ -516,7 +538,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         pixelEdits: [],
         canUndo: false,
         canRedo: false,
-        wandPreview: null,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: info.stem,
@@ -574,7 +595,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         pixelEdits: activeDoc.pixelEdits,
         canUndo: activeDoc.historyIndex > 0,
         canRedo: activeDoc.historyIndex < activeDoc.history.length - 1,
-        wandPreview: null,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -609,7 +629,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         pixelEdits: doc.pixelEdits,
         canUndo: doc.historyIndex > 0,
         canRedo: doc.historyIndex < doc.history.length - 1,
-        wandPreview: null,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -664,7 +683,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           pixelEdits: [],
           canUndo: false,
           canRedo: false,
-          wandPreview: null,
           trimPreviewBounds: null,
           spriteCount: null,
           cursorPos: null,
@@ -699,7 +717,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         pixelEdits: doc.pixelEdits,
         canUndo: doc.historyIndex > 0,
         canRedo: doc.historyIndex < doc.history.length - 1,
-        wandPreview: null,
         trimPreviewBounds: null,
         spriteCount: null,
         outputName: active.stem,
@@ -867,7 +884,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       pixelEdits: [],
       canUndo: false,
       canRedo: false,
-      wandPreview: null,
       trimPreviewBounds: null,
       spriteCount: null,
       cursorPos: null,
@@ -876,10 +892,57 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   setActiveTool: (activeTool) => set({ activeTool }),
+  setSelectionMode: (selectionMode) => set({ selectionMode }),
+  setSelectionModifyModal: (selectionModifyModal) => set({ selectionModifyModal }),
   setLassoMode: (lassoMode) => set({ lassoMode }),
   updateWand: (patch) =>
-    set((state) => ({ wand: { ...state.wand, ...patch } })),
-  setWandPreview: (wandPreview) => set({ wandPreview }),
+    set((state) => {
+      const nextWand = { ...state.wand, ...patch };
+      // Live-update the last wand op in the active selection if present
+      if (
+        state.selection &&
+        state.activeAreaIndex >= 0 &&
+        state.selection.ops.length > 0
+      ) {
+        const lastIdx = state.selection.ops.length - 1;
+        const lastOp = state.selection.ops[lastIdx];
+        if (lastOp.shape.kind === "wand") {
+          const updatedOps = state.selection.ops.map((item, i) =>
+            i === lastIdx && item.shape.kind === "wand"
+              ? {
+                  ...item,
+                  shape: {
+                    ...item.shape,
+                    tolerance: nextWand.tolerance,
+                    contiguous: nextWand.contiguous,
+                  },
+                }
+              : item
+          );
+          const updatedArea = { ...state.selection, ops: updatedOps };
+          const nextAreas = state.areas.map((a, i) =>
+            i === state.activeAreaIndex ? updatedArea : a
+          );
+          const nextDocs = state.image
+            ? {
+                ...state.docStates,
+                [state.image.path]: {
+                  ...(state.docStates[state.image.path] ?? createDefaultDocState()),
+                  areas: nextAreas,
+                  dirty: true,
+                },
+              }
+            : state.docStates;
+          return {
+            wand: nextWand,
+            areas: nextAreas,
+            selection: updatedArea,
+            docStates: nextDocs,
+          };
+        }
+      }
+      return { wand: nextWand };
+    }),
   setWandLoading: (wandLoading) => set({ wandLoading }),
 
   setSelectionFeather: (feather) =>
@@ -901,15 +964,62 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       const existing =
         state.docStates[state.image.path] ?? createDefaultDocState();
+      const histUpdate = pushDocSnapshot(
+        existing,
+        nextAreas,
+        state.activeAreaIndex,
+        existing.pixelEdits
+      );
       return {
         selectionFeather: clamped,
         areas: nextAreas,
         selection: nextSel,
+        canUndo: histUpdate.historyIndex > 0,
+        canRedo: histUpdate.historyIndex < histUpdate.history.length - 1,
         docStates: {
           ...state.docStates,
           [state.image.path]: {
             ...existing,
             areas: nextAreas,
+            history: histUpdate.history,
+            historyIndex: histUpdate.historyIndex,
+            dirty: true,
+          },
+        },
+      };
+    }),
+
+  adjustActiveSelectionExpand: (delta) =>
+    set((state) => {
+      if (!state.image || !state.selection || state.activeAreaIndex < 0) return state;
+      const nextExpand = Math.max(
+        -100,
+        Math.min(100, (state.selection.expand ?? 0) + Math.round(delta))
+      );
+      const nextAreas = state.areas.map((a, i) =>
+        i === state.activeAreaIndex ? { ...a, expand: nextExpand } : a
+      );
+      const nextSel = nextAreas[state.activeAreaIndex];
+      const existing =
+        state.docStates[state.image.path] ?? createDefaultDocState();
+      const histUpdate = pushDocSnapshot(
+        existing,
+        nextAreas,
+        state.activeAreaIndex,
+        existing.pixelEdits
+      );
+      return {
+        areas: nextAreas,
+        selection: nextSel,
+        canUndo: histUpdate.historyIndex > 0,
+        canRedo: histUpdate.historyIndex < histUpdate.history.length - 1,
+        docStates: {
+          ...state.docStates,
+          [state.image.path]: {
+            ...existing,
+            areas: nextAreas,
+            history: histUpdate.history,
+            historyIndex: histUpdate.historyIndex,
             dirty: true,
           },
         },
@@ -965,7 +1075,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas: nextAreas,
         selection: nextSel,
         pixelEdits: nextEdits,
-        wandPreview: null,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
       };
@@ -1020,7 +1129,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas: nextAreas,
         selection: nextSel,
         pixelEdits: nextEdits,
-        wandPreview: null,
         zoom: fitted.zoom,
         stagePos: fitted.stagePos,
       };
@@ -1059,7 +1167,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas: nextAreas,
         selection: nextSel,
         pixelEdits: nextEdits,
-        wandPreview: null,
       };
     }),
 
@@ -1096,7 +1203,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas: nextAreas,
         selection: nextSel,
         pixelEdits: nextEdits,
-        wandPreview: null,
       };
     }),
 
@@ -1179,7 +1285,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           areas: nextAreas,
           activeAreaIndex: nextIdx,
           selection: normalized,
-          wandPreview: normalized === null ? null : state.wandPreview,
         };
       }
 
@@ -1200,7 +1305,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas: nextAreas,
         activeAreaIndex: nextIdx,
         selection: normalized,
-        wandPreview: normalized === null ? null : state.wandPreview,
         canUndo: histUpdate.historyIndex > 0,
         canRedo: histUpdate.historyIndex < histUpdate.history.length - 1,
         docStates: {
@@ -1245,7 +1349,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas,
         activeAreaIndex: nextIdx,
         selection: nextSel,
-        wandPreview: null,
         canUndo: histUpdate.historyIndex > 0,
         canRedo: histUpdate.historyIndex < histUpdate.history.length - 1,
         docStates: {
@@ -1391,7 +1494,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         areas: nextAreas,
         activeAreaIndex: nextIdx,
         selection: nextSel,
-        wandPreview: null,
         canUndo: histUpdate.historyIndex > 0,
         canRedo: histUpdate.historyIndex < histUpdate.history.length - 1,
         docStates: {
@@ -1454,6 +1556,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               : { ...o.shape },
         })),
         inverted: state.selection.inverted,
+        expand: state.selection.expand,
         feather: state.selection.feather,
       };
       const nextEdits = [...state.pixelEdits, edit];
@@ -1495,6 +1598,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               : { ...o.shape },
         })),
         inverted: state.selection.inverted,
+        expand: state.selection.expand,
         feather: state.selection.feather,
       };
       const nextEdits = [...state.pixelEdits, edit];
@@ -1539,12 +1643,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         restored.activeAreaIndex >= 0
           ? restored.areas[restored.activeAreaIndex] ?? null
           : null;
+      const stillDirty =
+        nextIndex > 0 ||
+        existing.rotation !== 0 ||
+        existing.flipH ||
+        existing.flipV;
       return {
         areas: restored.areas,
         activeAreaIndex: restored.activeAreaIndex,
         selection: nextSel,
         pixelEdits: restored.pixelEdits,
-        wandPreview: null,
         canUndo: nextIndex > 0,
         canRedo: nextIndex < existing.history.length - 1,
         docStates: {
@@ -1555,6 +1663,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             activeAreaIndex: restored.activeAreaIndex,
             pixelEdits: restored.pixelEdits,
             historyIndex: nextIndex,
+            dirty: stillDirty,
           },
         },
       };
@@ -1578,12 +1687,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         restored.activeAreaIndex >= 0
           ? restored.areas[restored.activeAreaIndex] ?? null
           : null;
+      const stillDirty =
+        nextIndex > 0 ||
+        existing.rotation !== 0 ||
+        existing.flipH ||
+        existing.flipV;
       return {
         areas: restored.areas,
         activeAreaIndex: restored.activeAreaIndex,
         selection: nextSel,
         pixelEdits: restored.pixelEdits,
-        wandPreview: null,
         canUndo: nextIndex > 0,
         canRedo: nextIndex < existing.history.length - 1,
         docStates: {
@@ -1594,6 +1707,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             activeAreaIndex: restored.activeAreaIndex,
             pixelEdits: restored.pixelEdits,
             historyIndex: nextIndex,
+            dirty: stillDirty,
           },
         },
       };

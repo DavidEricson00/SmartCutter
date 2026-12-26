@@ -13,8 +13,8 @@ import type Konva from "konva";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   doesRectFitSize,
+  isAnyModalOpen,
   useEditorStore,
-  WandPreviewOverlay,
 } from "../store/useEditorStore";
 import {
   clamp,
@@ -35,12 +35,10 @@ import {
 import {
   combineSelectionArea,
   computePolygonBounds,
-  PixelEditOp,
   resizeSelectionArea,
   SelectionArea,
   SelectionCombineOp,
   SelectionOp,
-  SelectionShape,
   simplifyFreehandPoints,
   translateSelectionArea,
 } from "../tools/selection/selectionModel";
@@ -48,6 +46,28 @@ import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
 
 interface ImageCanvasProps {
   onOpenImageDialog: () => void;
+}
+
+interface RustMaskPreview {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  maskPngBase64: string;
+}
+
+interface RustImagePreview {
+  width: number;
+  height: number;
+  pngBase64: string;
+}
+
+interface DecodedMaskOverlay {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  img: HTMLImageElement;
 }
 
 type DragInteraction =
@@ -128,6 +148,12 @@ function isPointInsideRect(pt: Point, rect: Rect): boolean {
   );
 }
 
+function areaNeedsRustMaskOverlay(area: SelectionArea): boolean {
+  if (area.inverted || area.expand !== 0 || area.feather > 0) return true;
+  if (area.ops.length > 1) return true;
+  return area.ops.some((o) => o.shape.kind === "wand");
+}
+
 function createCheckerboardPattern(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 16;
@@ -143,103 +169,16 @@ function createCheckerboardPattern(): HTMLCanvasElement {
   return canvas;
 }
 
-function drawShapePathOn2D(ctx: CanvasRenderingContext2D, shape: SelectionShape): void {
-  ctx.beginPath();
-  if (shape.kind === "rect") {
-    ctx.rect(shape.x, shape.y, shape.width, shape.height);
-  } else if (shape.kind === "ellipse") {
-    ctx.ellipse(
-      shape.x + shape.width / 2,
-      shape.y + shape.height / 2,
-      Math.max(0.5, shape.width / 2),
-      Math.max(0.5, shape.height / 2),
-      0,
-      0,
-      Math.PI * 2
-    );
-  } else if (shape.kind === "polygon" && shape.points.length >= 3) {
-    ctx.moveTo(shape.points[0].x, shape.points[0].y);
-    for (let i = 1; i < shape.points.length; i++) {
-      ctx.lineTo(shape.points[i].x, shape.points[i].y);
-    }
-    ctx.closePath();
-  }
+function decodeBase64Png(b64: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new window.Image();
+    img.onload = () => resolve(img);
+    img.onerror = (err) => reject(err);
+    img.src = `data:image/png;base64,${b64}`;
+  });
 }
 
-/**
- * Builds a visual preview canvas showing non-destructive Erase / KeepOnly edits.
- * Actual lossless export is always computed in Rust from the original file.
- */
-function buildPixelEditsPreviewCanvas(
-  htmlImage: HTMLImageElement,
-  origW: number,
-  origH: number,
-  rotation: 0 | 90 | 180 | 270,
-  flipH: boolean,
-  flipV: boolean,
-  edits: PixelEditOp[]
-): HTMLCanvasElement {
-  const oriented = getOrientedSize(origW, origH, rotation);
-  const canvas = document.createElement("canvas");
-  canvas.width = oriented.width;
-  canvas.height = oriented.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-
-  ctx.save();
-  ctx.translate(flipH ? oriented.width : 0, flipV ? oriented.height : 0);
-  ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
-  if (rotation === 90) {
-    ctx.translate(origH, 0);
-    ctx.rotate(Math.PI / 2);
-  } else if (rotation === 180) {
-    ctx.translate(origW, origH);
-    ctx.rotate(Math.PI);
-  } else if (rotation === 270) {
-    ctx.translate(0, origW);
-    ctx.rotate((3 * Math.PI) / 2);
-  }
-  ctx.drawImage(htmlImage, 0, 0);
-  ctx.restore();
-
-  const maskCanvas = document.createElement("canvas");
-  maskCanvas.width = oriented.width;
-  maskCanvas.height = oriented.height;
-  const mctx = maskCanvas.getContext("2d");
-  if (!mctx) return canvas;
-
-  for (const edit of edits) {
-    mctx.clearRect(0, 0, oriented.width, oriented.height);
-    for (const item of edit.ops) {
-      if (item.op === "replace") {
-        mctx.clearRect(0, 0, oriented.width, oriented.height);
-      }
-      if (item.shape.kind === "wand") continue;
-      mctx.globalCompositeOperation =
-        item.op === "subtract" ? "destination-out" : "source-over";
-      mctx.fillStyle = "#ffffff";
-      drawShapePathOn2D(mctx, item.shape);
-      mctx.fill();
-    }
-    mctx.globalCompositeOperation = "source-over";
-    if (edit.inverted) {
-      mctx.globalCompositeOperation = "xor";
-      mctx.fillStyle = "#ffffff";
-      mctx.fillRect(0, 0, oriented.width, oriented.height);
-      mctx.globalCompositeOperation = "source-over";
-    }
-
-    ctx.save();
-    ctx.globalCompositeOperation =
-      edit.mode === "erase" ? "destination-out" : "destination-in";
-    ctx.drawImage(maskCanvas, 0, 0);
-    ctx.restore();
-  }
-
-  return canvas;
-}
-
-function renderSelectionOpShape(
+function renderSimpleVectorOp(
   item: SelectionOp,
   idx: number,
   strokeColor: string,
@@ -309,7 +248,11 @@ function renderSelectionOpShape(
         <Line
           points={flat}
           closed
-          fill={item.op === "subtract" ? "rgba(245, 158, 11, 0.14)" : "rgba(20, 115, 230, 0.12)"}
+          fill={
+            item.op === "subtract"
+              ? "rgba(245, 158, 11, 0.14)"
+              : "rgba(20, 115, 230, 0.12)"
+          }
           stroke={color}
           strokeWidth={strokeWidth}
           perfectDrawEnabled={false}
@@ -335,9 +278,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
   const image = useEditorStore((s) => s.image);
   const activeTool = useEditorStore((s) => s.activeTool);
+  const selectionMode = useEditorStore((s) => s.selectionMode);
   const lassoMode = useEditorStore((s) => s.lassoMode);
   const wand = useEditorStore((s) => s.wand);
-  const wandPreview = useEditorStore((s) => s.wandPreview);
   const selectionFeather = useEditorStore((s) => s.selectionFeather);
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
@@ -360,17 +303,16 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const eraseActiveSelection = useEditorStore((s) => s.eraseActiveSelection);
   const setCursorPos = useEditorStore((s) => s.setCursorPos);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
-  const setWandPreview = useEditorStore((s) => s.setWandPreview);
   const setWandLoading = useEditorStore((s) => s.setWandLoading);
   const setToast = useEditorStore((s) => s.setToast);
 
   const [htmlImage, setHtmlImage] = useState<HTMLImageElement | null>(null);
-  const [wandImage, setWandImage] = useState<HTMLImageElement | null>(null);
+  const [editedImage, setEditedImage] = useState<HTMLImageElement | null>(null);
+  const [areaOverlays, setAreaOverlays] = useState<Record<number, DecodedMaskOverlay>>({});
   const [imageLoading, setImageLoading] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const [cursorStyle, setCursorStyle] = useState("crosshair");
 
-  // Live in-progress lasso points (freehand or polygonal)
   const [draftLassoPoints, setDraftLassoPoints] = useState<Point[]>([]);
   const [draftCursorPt, setDraftCursorPt] = useState<Point | null>(null);
   const polyCombineOpRef = useRef<SelectionCombineOp>("replace");
@@ -385,7 +327,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     liveZoomRef.current = zoom;
   }, [stagePos, zoom]);
 
-  // Clear in-progress polygonal lasso when switching tools or images
   useEffect(() => {
     setDraftLassoPoints([]);
     setDraftCursorPt(null);
@@ -416,14 +357,14 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     return () => observer.disconnect();
   }, [setViewportSize]);
 
-  // Native non-passive wheel listener for reliable zoom centered on mouse cursor
+  // Native non-passive wheel listener for zoom centered on mouse cursor
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     const onWheel = (evt: WheelEvent) => {
       const state = useEditorStore.getState();
-      if (!state.image) return;
+      if (!state.image || isAnyModalOpen(state)) return;
       evt.preventDefault();
 
       const rect = el.getBoundingClientRect();
@@ -460,7 +401,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
 
-  // Load image via Tauri asset protocol
+  // Load original image via Tauri asset protocol
   useEffect(() => {
     if (!image) {
       setHtmlImage(null);
@@ -491,22 +432,135 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     };
   }, [image]);
 
-  // Decode Wand preview PNG overlay when returned from Rust
+  // Authoritative Rust-rendered image when pixelEdits (Erase / KeepOnly) exist
   useEffect(() => {
-    if (!wandPreview) {
-      setWandImage(null);
+    if (!image || pixelEdits.length === 0) {
+      setEditedImage(null);
       return;
     }
+
     let cancelled = false;
-    const img = new window.Image();
-    img.onload = () => {
-      if (!cancelled) setWandImage(img);
-    };
-    img.src = `data:image/png;base64,${wandPreview.maskPngBase64}`;
+    invoke<RustImagePreview>("preview_edited_image", {
+      sourcePath: image.path,
+      rotation,
+      flipH,
+      flipV,
+      pixelEdits,
+    })
+      .then((res) => decodeBase64Png(res.pngBase64))
+      .then((decoded) => {
+        if (!cancelled) setEditedImage(decoded);
+      })
+      .catch(() => {
+        if (!cancelled) setEditedImage(null);
+      });
+
     return () => {
       cancelled = true;
     };
-  }, [wandPreview]);
+  }, [flipH, flipV, image, pixelEdits, rotation]);
+
+  // Authoritative Rust-rendered mask overlays for ALL areas needing rasterization
+  // (wand, inverted with holes, add/subtract, expand/contract, feather) — per area!
+  const areasSignature = useMemo(
+    () =>
+      JSON.stringify(
+        areas.map((a, idx) => ({
+          idx,
+          active: idx === activeAreaIndex,
+          needs: areaNeedsRustMaskOverlay(a),
+          ops: a.ops,
+          inverted: a.inverted,
+          expand: a.expand,
+          feather: a.feather,
+        }))
+      ),
+    [activeAreaIndex, areas]
+  );
+
+  useEffect(() => {
+    if (!image || areas.length === 0) {
+      setAreaOverlays({});
+      setWandLoading(false);
+      return;
+    }
+
+    const targets = areas
+      .map((area, idx) => ({ area, idx }))
+      .filter(({ area }) => areaNeedsRustMaskOverlay(area));
+
+    if (targets.length === 0) {
+      setAreaOverlays({});
+      setWandLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setWandLoading(true);
+
+    const timer = window.setTimeout(() => {
+      Promise.all(
+        targets.map(async ({ area, idx }) => {
+          const preview = await invoke<RustMaskPreview | null>(
+            "preview_selection_mask",
+            {
+              sourcePath: image.path,
+              rotation,
+              flipH,
+              flipV,
+              ops: area.ops,
+              inverted: area.inverted,
+              expand: area.expand,
+              feather: area.feather,
+              pixelEdits,
+              active: idx === activeAreaIndex,
+            }
+          );
+          if (!preview) return [idx, null] as const;
+          const img = await decodeBase64Png(preview.maskPngBase64);
+          return [
+            idx,
+            {
+              x: preview.x,
+              y: preview.y,
+              width: preview.width,
+              height: preview.height,
+              img,
+            },
+          ] as const;
+        })
+      )
+        .then((entries) => {
+          if (cancelled) return;
+          const nextMap: Record<number, DecodedMaskOverlay> = {};
+          for (const [idx, overlay] of entries) {
+            if (overlay) nextMap[idx] = overlay;
+          }
+          setAreaOverlays(nextMap);
+          setWandLoading(false);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setWandLoading(false);
+          }
+        });
+    }, 60);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeAreaIndex,
+    areas,
+    areasSignature,
+    flipH,
+    flipV,
+    image,
+    pixelEdits,
+    rotation,
+    setWandLoading,
+  ]);
 
   const orientedSize = useMemo(() => {
     if (!image) return null;
@@ -527,19 +581,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       flipV
     );
   }, [orientedSize, flipH, flipV]);
-
-  const editedPreviewCanvas = useMemo(() => {
-    if (!htmlImage || !image || pixelEdits.length === 0) return null;
-    return buildPixelEditsPreviewCanvas(
-      htmlImage,
-      image.width,
-      image.height,
-      rotation,
-      flipH,
-      flipV,
-      pixelEdits
-    );
-  }, [flipH, flipV, htmlImage, image, pixelEdits, rotation]);
 
   const spritePreview = useMemo(() => {
     if (!orientedSize || activeTool !== "sprite") return null;
@@ -577,7 +618,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     setDraftCursorPt(null);
   }, [draftLassoPoints, orientedSize, setSelection]);
 
-  // Global keyboard listeners: Space, Tool shortcuts (M/E/L/W/G/T/H), Delete (erase pixels), Enter (close polygon), Arrow keys, Escape
+  // Global keyboard listeners (guarded against open modals and focused inputs!)
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -591,7 +632,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isInputFocused(e.target)) return;
+      const state = useEditorStore.getState();
+      if (isAnyModalOpen(state) || isInputFocused(e.target)) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -644,11 +686,13 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           setDraftCursorPt(null);
           return;
         }
-        setSelection(null, true);
+        if (state.selection) {
+          setSelection(null, true);
+        }
         return;
       }
 
-      if (e.key === "Delete" && useEditorStore.getState().selection) {
+      if (e.key === "Delete" && state.selection) {
         e.preventDefault();
         eraseActiveSelection();
         return;
@@ -660,7 +704,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         e.key === "ArrowUp" ||
         e.key === "ArrowDown"
       ) {
-        const state = useEditorStore.getState();
         if (!state.selection || !state.image) return;
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
@@ -713,47 +756,66 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       if (!image || !orientedSize) return;
       const seedX = clamp(Math.floor(imgPt.x), 0, orientedSize.width - 1);
       const seedY = clamp(Math.floor(imgPt.y), 0, orientedSize.height - 1);
+      const state = useEditorStore.getState();
+
+      const wandShape = {
+        kind: "wand" as const,
+        seedX,
+        seedY,
+        tolerance: wand.tolerance,
+        contiguous: wand.contiguous,
+      };
+
+      // Build candidate combined ops to compute exact bounds in Rust
+      const candidateOps: SelectionOp[] =
+        !state.selection || combineOp === "replace"
+          ? [{ op: "replace", shape: wandShape }]
+          : [...state.selection.ops, { op: combineOp, shape: wandShape }];
 
       setWandLoading(true);
       try {
-        const preview = await invoke<WandPreviewOverlay | null>(
-          "preview_wand_selection",
+        const preview = await invoke<RustMaskPreview | null>(
+          "preview_selection_mask",
           {
             sourcePath: image.path,
             rotation,
             flipH,
             flipV,
-            seedX,
-            seedY,
-            tolerance: wand.tolerance,
-            contiguous: wand.contiguous,
+            ops: candidateOps,
+            inverted:
+              combineOp === "replace"
+                ? false
+                : state.selection?.inverted ?? false,
+            expand:
+              combineOp === "replace" ? 0 : state.selection?.expand ?? 0,
+            feather:
+              combineOp === "replace"
+                ? state.selectionFeather
+                : state.selection?.feather ?? state.selectionFeather,
+            pixelEdits: state.pixelEdits,
+            active: true,
           }
         );
+
         if (!preview) {
-          setWandPreview(null);
+          setSelection(null, true);
           return;
         }
-        setWandPreview(preview);
-        const state = useEditorStore.getState();
-        const nextArea = combineSelectionArea(
-          state.selection,
-          combineOp,
-          {
-            kind: "wand",
-            seedX,
-            seedY,
-            tolerance: wand.tolerance,
-            contiguous: wand.contiguous,
-          },
-          {
-            x: preview.x,
-            y: preview.y,
-            width: preview.width,
-            height: preview.height,
-          },
-          orientedSize,
-          state.selectionFeather
-        );
+
+        const nextArea: SelectionArea = {
+          x: preview.x,
+          y: preview.y,
+          width: preview.width,
+          height: preview.height,
+          ops: candidateOps,
+          inverted:
+            combineOp === "replace" ? false : state.selection?.inverted ?? false,
+          expand: combineOp === "replace" ? 0 : state.selection?.expand ?? 0,
+          feather:
+            combineOp === "replace"
+              ? state.selectionFeather
+              : state.selection?.feather ?? state.selectionFeather,
+        };
         setSelection(nextArea, true);
       } catch (err) {
         setToast({
@@ -774,7 +836,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       setSelection,
       setToast,
       setWandLoading,
-      setWandPreview,
       wand.contiguous,
       wand.tolerance,
     ]
@@ -819,21 +880,21 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         liveZoomRef.current
       );
 
-      // Determine boolean combine mode when Shift (add) or Alt (subtract) is held before dragging
+      // Effective combine mode: Shift forces Add, Alt forces Subtract, else toolbar selectionMode
       const combineOp: SelectionCombineOp =
         selection && e.evt.shiftKey
           ? "add"
           : selection && e.evt.altKey
             ? "subtract"
-            : "replace";
+            : selection
+              ? selectionMode
+              : "replace";
 
-      // Magic Wand click
       if (activeTool === "wand") {
         void runMagicWandAt(imgPt, combineOp);
         return;
       }
 
-      // Polygonal Lasso click
       if (activeTool === "lasso" && lassoMode === "polygon") {
         const clampedPt: Point = {
           x: clamp(imgPt.x, 0, orientedSize.width),
@@ -845,10 +906,12 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           setDraftCursorPt(clampedPt);
           return;
         }
-        // Double click or click near first point closes the polygon
         const first = draftLassoPoints[0];
         const dist = Math.hypot(clampedPt.x - first.x, clampedPt.y - first.y);
-        if ((e.evt.detail >= 2 || dist <= 10 / liveZoomRef.current) && draftLassoPoints.length >= 3) {
+        if (
+          (e.evt.detail >= 2 || dist <= 10 / liveZoomRef.current) &&
+          draftLassoPoints.length >= 3
+        ) {
           commitPolygonalLasso();
         } else {
           setDraftLassoPoints((pts) => [...pts, clampedPt]);
@@ -856,10 +919,10 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         return;
       }
 
-      // Resize handles & move existing selection (when not adding/subtracting)
+      // Resize handles & move existing selection (only in "replace" mode)
       if (selection && combineOp === "replace") {
         const handle = hitTestHandle(imgPt, selection, liveZoomRef.current);
-        if (handle) {
+        if (handle && (activeTool === "rectangle" || activeTool === "ellipse")) {
           interactionRef.current = {
             type: "resize",
             handle,
@@ -880,7 +943,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         }
       }
 
-      // Check inactive numbered areas (click to select & move)
+      // Click inactive numbered area to select & move
       if (combineOp === "replace" && areas.length > 1) {
         for (let i = areas.length - 1; i >= 0; i--) {
           if (i === activeAreaIndex) continue;
@@ -902,7 +965,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         y: clamp(imgPt.y, 0, orientedSize.height),
       };
 
-      // Freehand Lasso drag
       if (activeTool === "lasso" && lassoMode === "freehand") {
         interactionRef.current = {
           type: "draw-freehand",
@@ -914,7 +976,6 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         return;
       }
 
-      // Rectangle or Ellipse drag
       const shapeKind = activeTool === "ellipse" ? "ellipse" : "rect";
       interactionRef.current = {
         type: "draw-shape",
@@ -954,6 +1015,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       selectCropArea,
       selection,
       selectionFeather,
+      selectionMode,
       setSelection,
     ]
   );
@@ -991,7 +1053,11 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
         y: clamp(Math.floor(imgPt.y), 0, orientedSize.height),
       });
 
-      if (activeTool === "lasso" && lassoMode === "polygon" && draftLassoPoints.length > 0) {
+      if (
+        activeTool === "lasso" &&
+        lassoMode === "polygon" &&
+        draftLassoPoints.length > 0
+      ) {
         setDraftCursorPt({
           x: clamp(imgPt.x, 0, orientedSize.width),
           y: clamp(imgPt.y, 0, orientedSize.height),
@@ -1008,7 +1074,11 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           activeTool !== "wand"
         ) {
           setCursorStyle("default");
-        } else if (selection && (activeTool === "rectangle" || activeTool === "ellipse")) {
+        } else if (
+          selection &&
+          selectionMode === "replace" &&
+          (activeTool === "rectangle" || activeTool === "ellipse")
+        ) {
           const handle = hitTestHandle(imgPt, selection, liveZoomRef.current);
           if (handle) {
             setCursorStyle(HANDLE_CURSORS[handle]);
@@ -1095,6 +1165,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       orientedSize,
       selection,
       selectionFeather,
+      selectionMode,
       setCursorPos,
       setSelection,
     ]
@@ -1172,9 +1243,8 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const isSimpleSingleRect =
     selection &&
     areas.length <= 1 &&
-    !selection.inverted &&
-    selection.ops.length === 1 &&
-    selection.ops[0].shape.kind === "rect";
+    !areaNeedsRustMaskOverlay(selection) &&
+    selection.ops[0]?.shape.kind === "rect";
 
   return (
     <div
@@ -1231,9 +1301,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
               fillPatternScaleY={1 / zoom}
               perfectDrawEnabled={false}
             />
-            {editedPreviewCanvas ? (
+            {editedImage ? (
               <KonvaImage
-                image={editedPreviewCanvas}
+                image={editedImage}
                 x={0}
                 y={0}
                 perfectDrawEnabled={false}
@@ -1260,9 +1330,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
 
           {/* Lightweight overlay layer */}
           <Layer listening={false}>
-            {showSelectionOverlay && selection && (
+            {showSelectionOverlay && areas.length > 0 && (
               <>
-                {isSimpleSingleRect && (
+                {isSimpleSingleRect && selection && (
                   <>
                     <KonvaRect
                       x={0}
@@ -1305,106 +1375,70 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   </>
                 )}
 
-                {/* Inverted indicator border around full image */}
-                {selection.inverted && (
-                  <KonvaRect
-                    x={0}
-                    y={0}
-                    width={orientedSize.width}
-                    height={orientedSize.height}
-                    stroke="#38bdf8"
-                    strokeWidth={2 / zoom}
-                    dash={[8 / zoom, 6 / zoom]}
-                    perfectDrawEnabled={false}
-                  />
-                )}
+                {/* Render every area (inactive first, active on top) */}
+                {areas.map((area, idx) => {
+                  const isActive = idx === activeAreaIndex;
+                  const rustOverlay = areaOverlays[idx];
+                  const usesRustOverlay = areaNeedsRustMaskOverlay(area);
+                  const strokeColor = isActive
+                    ? doesRectFitSize(area, orientedSize) || area.inverted
+                      ? "#1473e6"
+                      : "#f59e0b"
+                    : "#94a3b8";
 
-                {/* Wand rasterized preview overlay */}
-                {wandImage && wandPreview && (
-                  <KonvaImage
-                    image={wandImage}
-                    x={wandPreview.x}
-                    y={wandPreview.y}
-                    width={wandPreview.width}
-                    height={wandPreview.height}
-                    perfectDrawEnabled={false}
-                  />
-                )}
-
-                {/* Inactive numbered areas */}
-                {areas.length > 1 &&
-                  areas.map((area, idx) => {
-                    if (idx === activeAreaIndex) return null;
-                    const badgeSize = 18 / zoom;
-                    return (
-                      <Group key={`inactive-area-${idx}`}>
-                        {area.ops.map((opItem, opIdx) =>
-                          renderSelectionOpShape(
+                  return (
+                    <Group key={`area-${idx}`}>
+                      {usesRustOverlay && rustOverlay ? (
+                        <KonvaImage
+                          image={rustOverlay.img}
+                          x={rustOverlay.x}
+                          y={rustOverlay.y}
+                          width={rustOverlay.width}
+                          height={rustOverlay.height}
+                          perfectDrawEnabled={false}
+                        />
+                      ) : (
+                        area.ops.map((opItem, opIdx) =>
+                          renderSimpleVectorOp(
                             opItem,
                             opIdx,
-                            "#94a3b8",
-                            1.2 / zoom,
+                            strokeColor,
+                            isActive ? strokeWidth : 1.2 / zoom,
                             zoom
                           )
-                        )}
-                        <KonvaRect
-                          x={area.x}
-                          y={area.y}
-                          width={badgeSize}
-                          height={badgeSize}
-                          fill="#383838"
-                          perfectDrawEnabled={false}
-                        />
-                        <KonvaText
-                          x={area.x}
-                          y={area.y + 3 / zoom}
-                          width={badgeSize}
-                          align="center"
-                          text={String(idx + 1)}
-                          fontSize={11 / zoom}
-                          fill="#e8e8e8"
-                          perfectDrawEnabled={false}
-                        />
-                      </Group>
-                    );
-                  })}
+                        )
+                      )}
 
-                {/* Active area shapes */}
-                {selection.ops.map((opItem, opIdx) =>
-                  renderSelectionOpShape(
-                    opItem,
-                    opIdx,
-                    doesRectFitSize(selection, orientedSize) ? "#1473e6" : "#f59e0b",
-                    strokeWidth,
-                    zoom
-                  )
-                )}
+                      {areas.length > 1 && (
+                        <Group>
+                          <KonvaRect
+                            x={area.x}
+                            y={area.y}
+                            width={18 / zoom}
+                            height={18 / zoom}
+                            fill={isActive ? "#1473e6" : "#383838"}
+                            perfectDrawEnabled={false}
+                          />
+                          <KonvaText
+                            x={area.x}
+                            y={area.y + 3 / zoom}
+                            width={18 / zoom}
+                            align="center"
+                            text={String(idx + 1)}
+                            fontSize={11 / zoom}
+                            fontStyle={isActive ? "bold" : "normal"}
+                            fill={isActive ? "#ffffff" : "#e8e8e8"}
+                            perfectDrawEnabled={false}
+                          />
+                        </Group>
+                      )}
+                    </Group>
+                  );
+                })}
 
-                {areas.length > 1 && (
-                  <Group>
-                    <KonvaRect
-                      x={selection.x}
-                      y={selection.y}
-                      width={18 / zoom}
-                      height={18 / zoom}
-                      fill="#1473e6"
-                      perfectDrawEnabled={false}
-                    />
-                    <KonvaText
-                      x={selection.x}
-                      y={selection.y + 3 / zoom}
-                      width={18 / zoom}
-                      align="center"
-                      text={String(activeAreaIndex + 1)}
-                      fontSize={11 / zoom}
-                      fontStyle="bold"
-                      fill="#ffffff"
-                      perfectDrawEnabled={false}
-                    />
-                  </Group>
-                )}
-
-                {(activeTool === "rectangle" || activeTool === "ellipse") &&
+                {selection &&
+                  !selection.inverted &&
+                  (activeTool === "rectangle" || activeTool === "ellipse") &&
                   HANDLE_IDS.map((id) => {
                     const pt = getHandleCenter(selection, id);
                     return (

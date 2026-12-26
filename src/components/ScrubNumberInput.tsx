@@ -32,6 +32,12 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
   const [draft, setDraft] = useState(value !== null ? String(value) : "");
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelledRef = useRef(false);
+  const scrubRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startVal: number;
+    lastEmitted: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!editing) {
@@ -39,38 +45,44 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
     }
   }, [editing, value]);
 
-  const handleLabelMouseDown = (e: React.MouseEvent<HTMLSpanElement>) => {
+  const handleLabelPointerDown = (e: React.PointerEvent<HTMLSpanElement>) => {
     if (disabled || e.button !== 0) return;
     e.preventDefault();
-
-    const startX = e.clientX;
+    e.currentTarget.setPointerCapture(e.pointerId);
     const startVal = value ?? min;
-    let lastEmitted = startVal;
-
+    scrubRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startVal,
+      lastEmitted: startVal,
+    };
     document.body.style.cursor = "ew-resize";
+  };
 
-    const onMove = (moveEvt: MouseEvent) => {
-      const next = computeScrubValue({
-        startValue: startVal,
-        deltaPx: moveEvt.clientX - startX,
-        shiftKey: moveEvt.shiftKey,
-        min,
-        max,
-      });
-      if (next !== lastEmitted) {
-        lastEmitted = next;
-        onChange(next);
-      }
-    };
+  const handleLabelPointerMove = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    const next = computeScrubValue({
+      startValue: scrub.startVal,
+      deltaPx: e.clientX - scrub.startX,
+      shiftKey: e.shiftKey,
+      min,
+      max,
+    });
+    if (next !== scrub.lastEmitted) {
+      scrub.lastEmitted = next;
+      onChange(next);
+    }
+  };
 
-    const onUp = () => {
-      document.body.style.cursor = "";
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+  const handleLabelPointerUp = (e: React.PointerEvent<HTMLSpanElement>) => {
+    const scrub = scrubRef.current;
+    if (!scrub || scrub.pointerId !== e.pointerId) return;
+    scrubRef.current = null;
+    document.body.style.cursor = "";
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
   };
 
   const commitDraft = () => {
@@ -85,6 +97,7 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    e.stopPropagation();
     if (e.key === "Enter") {
       e.preventDefault();
       commitDraft();
@@ -116,7 +129,10 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
     <div className={wrapperClass} title={title}>
       <span
         className={`scrub-label${disabled ? " is-disabled" : ""}`}
-        onMouseDown={handleLabelMouseDown}
+        onPointerDown={handleLabelPointerDown}
+        onPointerMove={handleLabelPointerMove}
+        onPointerUp={handleLabelPointerUp}
+        onPointerCancel={handleLabelPointerUp}
       >
         {label}
       </span>

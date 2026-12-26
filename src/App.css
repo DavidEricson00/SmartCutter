@@ -244,6 +244,7 @@ body,
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   user-select: text;
+  -webkit-user-select: text;
   appearance: textfield;
   -moz-appearance: textfield;
 }
@@ -701,6 +702,7 @@ body,
   color: var(--text-primary);
   font-size: 12px;
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .panel-field input[type="text"]:focus {
@@ -1047,6 +1049,7 @@ body,
   color: var(--text-primary);
   font-size: 12px;
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .saved-areas-add input:focus {
@@ -1111,6 +1114,7 @@ body,
   color: var(--text-primary);
   font-size: 12px;
   user-select: text;
+  -webkit-user-select: text;
 }
 
 .saved-area-actions {
