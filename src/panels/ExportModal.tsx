@@ -7,14 +7,21 @@ import {
   Folder,
   X,
 } from "lucide-react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize, previewSanitizedFilename } from "../tools/rectangle/rectMath";
+import { makeRectArea, SelectionArea } from "../tools/selection/selectionModel";
 import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
 
 interface ExportModalProps {
   onPickOutputDir: () => void;
   onConfirmExport: () => void;
+}
+
+interface RustImagePreview {
+  width: number;
+  height: number;
+  pngBase64: string;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -31,6 +38,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const flipV = useEditorStore((s) => s.flipV);
   const areas = useEditorStore((s) => s.areas);
   const selection = useEditorStore((s) => s.selection);
+  const pixelEdits = useEditorStore((s) => s.pixelEdits);
   const sprite = useEditorStore((s) => s.sprite);
   const spriteCount = useEditorStore((s) => s.spriteCount);
   const trim = useEditorStore((s) => s.trim);
@@ -67,6 +75,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         closeExportModal();
         return;
       }
@@ -94,140 +103,100 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return computeSpriteGridPreview(orientedSize.width, orientedSize.height, sprite);
   }, [activeTool, orientedSize, sprite]);
 
-  const cropAreaForPreview = useMemo(() => {
+  const previewAreaForRust: SelectionArea | null = useMemo(() => {
+    if (!orientedSize) return null;
     if (mode === "batch") return selection;
-    if (activeTool === "trim") return null;
+    if (activeTool === "trim") {
+      return trimPreviewBounds ? makeRectArea(trimPreviewBounds) : null;
+    }
+    if (activeTool === "sprite") {
+      return makeRectArea({
+        x: 0,
+        y: 0,
+        width: orientedSize.width,
+        height: orientedSize.height,
+      });
+    }
     if (isMultiArea) return areas[safePreviewIndex] ?? null;
     if (isSelectionActive) return selection;
     return null;
-  }, [activeTool, areas, isMultiArea, isSelectionActive, mode, safePreviewIndex, selection]);
+  }, [
+    activeTool,
+    areas,
+    isMultiArea,
+    isSelectionActive,
+    mode,
+    orientedSize,
+    safePreviewIndex,
+    selection,
+    trimPreviewBounds,
+  ]);
 
-  const cropRectForPreview = useMemo(() => {
-    if (activeTool === "trim") return trimPreviewBounds;
-    return cropAreaForPreview;
-  }, [activeTool, cropAreaForPreview, trimPreviewBounds]);
-
-  // Draw cropped preview on canvas (visual preview only; Rust does actual lossless export)
+  // Render exact Rust-computed preview onto the modal canvas
   useEffect(() => {
-    if (!isOpen || !image || !orientedSize) return;
+    if (!isOpen || !image || !previewAreaForRust) return;
     const canvas = previewCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     let cancelled = false;
-    const img = new window.Image();
-    img.onload = () => {
-      if (cancelled) return;
-      const boxW = 240;
-      const boxH = 168;
-      canvas.width = boxW;
-      canvas.height = boxH;
 
-      const off = document.createElement("canvas");
-      off.width = orientedSize.width;
-      off.height = orientedSize.height;
-      const octx = off.getContext("2d");
-      if (!octx) return;
+    invoke<RustImagePreview>("preview_crop_area", {
+      sourcePath: image.path,
+      rotation,
+      flipH,
+      flipV,
+      area: previewAreaForRust,
+      pixelEdits,
+      maxDim: 320,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const img = new window.Image();
+        img.onload = () => {
+          if (cancelled) return;
+          const boxW = 240;
+          const boxH = 168;
+          canvas.width = boxW;
+          canvas.height = boxH;
+          ctx.clearRect(0, 0, boxW, boxH);
 
-      octx.save();
-      octx.translate(flipH ? orientedSize.width : 0, flipV ? orientedSize.height : 0);
-      octx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
-      if (rotation === 90) {
-        octx.translate(image.height, 0);
-        octx.rotate(Math.PI / 2);
-      } else if (rotation === 180) {
-        octx.translate(image.width, image.height);
-        octx.rotate(Math.PI);
-      } else if (rotation === 270) {
-        octx.translate(0, image.width);
-        octx.rotate((3 * Math.PI) / 2);
-      }
-      octx.drawImage(img, 0, 0);
-      octx.restore();
+          const scale = Math.min((boxW - 16) / img.width, (boxH - 16) / img.height);
+          const drawW = Math.max(1, Math.round(img.width * scale));
+          const drawH = Math.max(1, Math.round(img.height * scale));
+          const dx = Math.floor((boxW - drawW) / 2);
+          const dy = Math.floor((boxH - drawH) / 2);
 
-      ctx.clearRect(0, 0, boxW, boxH);
+          const cell = 8;
+          for (let y = dy; y < dy + drawH; y += cell) {
+            for (let x = dx; x < dx + drawW; x += cell) {
+              const even =
+                (Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2 === 0;
+              ctx.fillStyle = even ? "#2c2c2c" : "#3a3a3a";
+              ctx.fillRect(
+                x,
+                y,
+                Math.min(cell, dx + drawW - x),
+                Math.min(cell, dy + drawH - y)
+              );
+            }
+          }
 
-      const srcRect =
-        cropRectForPreview && doesRectFitSize(cropRectForPreview, orientedSize)
-          ? cropRectForPreview
-          : { x: 0, y: 0, width: orientedSize.width, height: orientedSize.height };
+          ctx.imageSmoothingEnabled = scale < 2;
+          ctx.drawImage(img, dx, dy, drawW, drawH);
+        };
+        img.src = `data:image/png;base64,${res.pngBase64}`;
+      })
+      .catch(() => {
+        if (cancelled) return;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      });
 
-      const scale = Math.min(
-        (boxW - 16) / srcRect.width,
-        (boxH - 16) / srcRect.height
-      );
-      const drawW = Math.max(1, Math.round(srcRect.width * scale));
-      const drawH = Math.max(1, Math.round(srcRect.height * scale));
-      const dx = Math.floor((boxW - drawW) / 2);
-      const dy = Math.floor((boxH - drawH) / 2);
-
-      const cell = 8;
-      for (let y = dy; y < dy + drawH; y += cell) {
-        for (let x = dx; x < dx + drawW; x += cell) {
-          const even =
-            (Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2 === 0;
-          ctx.fillStyle = even ? "#2c2c2c" : "#3a3a3a";
-          ctx.fillRect(
-            x,
-            y,
-            Math.min(cell, dx + drawW - x),
-            Math.min(cell, dy + drawH - y)
-          );
-        }
-      }
-
-      ctx.imageSmoothingEnabled = scale < 2;
-      ctx.save();
-      // Visually clip preview to ellipse/polygon when single non-inverted shape
-      if (
-        cropAreaForPreview &&
-        !cropAreaForPreview.inverted &&
-        cropAreaForPreview.ops.length === 1
-      ) {
-        const sh = cropAreaForPreview.ops[0].shape;
-        if (sh.kind === "ellipse") {
-          ctx.beginPath();
-          ctx.ellipse(
-            dx + drawW / 2,
-            dy + drawH / 2,
-            Math.max(1, drawW / 2),
-            Math.max(1, drawH / 2),
-            0,
-            0,
-            Math.PI * 2
-          );
-          ctx.clip();
-        } else if (sh.kind === "polygon" && sh.points.length >= 3) {
-          ctx.beginPath();
-          sh.points.forEach((p, idx) => {
-            const px = dx + (p.x - srcRect.x) * scale;
-            const py = dy + (p.y - srcRect.y) * scale;
-            if (idx === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          });
-          ctx.closePath();
-          ctx.clip();
-        }
-      }
-      ctx.drawImage(
-        off,
-        srcRect.x,
-        srcRect.y,
-        srcRect.width,
-        srcRect.height,
-        dx,
-        dy,
-        drawW,
-        drawH
-      );
-      ctx.restore();
-    };
-    img.src = convertFileSrc(image.path);
     return () => {
       cancelled = true;
     };
-  }, [cropAreaForPreview, cropRectForPreview, flipH, flipV, image, isOpen, orientedSize, rotation]);
+  }, [flipH, flipV, image, isOpen, pixelEdits, previewAreaForRust, rotation]);
 
   if (!isOpen) return null;
 
@@ -240,8 +209,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     isBatch && selection
       ? images.reduce(
           (acc, img) => {
-            const size = getOrientedSize(img.width, img.height, rotation);
-            if (doesRectFitSize(selection, size)) acc.valid += 1;
+            const doc = useEditorStore.getState().docStates[img.path];
+            const size = getOrientedSize(img.width, img.height, doc?.rotation ?? 0);
+            if (selection.inverted || doesRectFitSize(selection, size)) acc.valid += 1;
             else acc.skipped.push(img.fileName);
             return acc;
           },
@@ -319,7 +289,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   } else {
     title = "Exportar Recorte PNG";
     summaryLine = selection
-      ? `${selection.width} × ${selection.height} px (em ${selection.x}, ${selection.y})`
+      ? selection.inverted && orientedSize
+        ? `${orientedSize.width} × ${orientedSize.height} px (seleção invertida)`
+        : `${selection.width} × ${selection.height} px (em ${selection.x}, ${selection.y})`
       : "Desenhe uma seleção antes de exportar";
     canConfirm = Boolean(
       image && selection && !singleRectOutOfBounds && outputDir && !isExporting

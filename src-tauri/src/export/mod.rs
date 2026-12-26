@@ -28,6 +28,8 @@ pub struct CropRecipe {
     #[serde(default)]
     pub inverted: bool,
     #[serde(default)]
+    pub expand: i32,
+    #[serde(default)]
     pub feather: f32,
     #[serde(default)]
     pub pixel_edits: Vec<PixelEditOp>,
@@ -53,6 +55,8 @@ pub struct CropArea {
     pub ops: Vec<SelectionOp>,
     #[serde(default)]
     pub inverted: bool,
+    #[serde(default)]
+    pub expand: i32,
     #[serde(default)]
     pub feather: f32,
 }
@@ -154,7 +158,17 @@ pub struct BatchCropItem {
     #[serde(default)]
     pub inverted: bool,
     #[serde(default)]
+    pub expand: i32,
+    #[serde(default)]
     pub feather: f32,
+    #[serde(default)]
+    pub rotation: Option<u16>,
+    #[serde(default)]
+    pub flip_h: Option<bool>,
+    #[serde(default)]
+    pub flip_v: Option<bool>,
+    #[serde(default)]
+    pub pixel_edits: Vec<PixelEditOp>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -194,6 +208,7 @@ pub fn load_area_json(path: &Path) -> Result<SavedAreaJson, String> {
                 height: l.height,
                 ops: Vec::new(),
                 inverted: false,
+                expand: 0,
                 feather: 0.0,
             }],
             source_width: l.source_width,
@@ -411,6 +426,10 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             continue;
         }
 
+        let item_rot = item.rotation.unwrap_or(recipe.rotation);
+        let item_flip_h = item.flip_h.unwrap_or(recipe.flip_h);
+        let item_flip_v = item.flip_v.unwrap_or(recipe.flip_v);
+
         let opened = ImageReader::open(src_path)
             .map_err(|e| format!("Erro ao abrir: {e}"))
             .and_then(|r| {
@@ -418,9 +437,7 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
                     .map_err(|e| format!("Erro ao detectar formato: {e}"))
             })
             .and_then(|r| r.decode().map_err(|e| format!("Erro ao decodificar: {e}")))
-            .and_then(|img| {
-                apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)
-            });
+            .and_then(|img| apply_lossless_transform(img, item_rot, item_flip_h, item_flip_v));
 
         let oriented = match opened {
             Ok(img) => img,
@@ -460,9 +477,10 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             height: item.height,
             ops: item.ops.clone(),
             inverted: item.inverted,
+            expand: item.expand,
             feather: item.feather,
         };
-        let cropped = match extract_masked_crop(&oriented, &area, &[]) {
+        let cropped = match extract_masked_crop(&oriented, &area, &item.pixel_edits) {
             Ok(img) => img,
             Err(reason) => {
                 skipped.push(BatchCropSkipped {
@@ -530,7 +548,7 @@ pub fn apply_lossless_transform(
 }
 
 fn is_plain_rect_area(area: &CropArea) -> bool {
-    if area.inverted || area.feather > 0.0 {
+    if area.inverted || area.expand != 0 || area.feather > 0.0 {
         return false;
     }
     if area.ops.is_empty() {
@@ -603,7 +621,13 @@ pub fn extract_masked_crop(
         area.ops.clone()
     };
 
-    let alpha_mask = mask::rasterize_mask(&working, &effective_ops, area.inverted, area.feather);
+    let alpha_mask = mask::rasterize_mask(
+        &working,
+        &effective_ops,
+        area.inverted,
+        area.expand,
+        area.feather,
+    );
 
     let (cx, cy, cw, ch) = if area.inverted {
         (0, 0, img_w, img_h)
@@ -611,6 +635,7 @@ pub fn extract_masked_crop(
         && area.height > 0
         && area.x.saturating_add(area.width) <= img_w
         && area.y.saturating_add(area.height) <= img_h
+        && area.expand == 0
         && area.feather <= 0.0
     {
         (area.x, area.y, area.width, area.height)
@@ -679,6 +704,7 @@ pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> 
         height: recipe.height,
         ops: recipe.ops.clone(),
         inverted: recipe.inverted,
+        expand: recipe.expand,
         feather: recipe.feather,
     };
     let cropped = extract_masked_crop(&oriented, &area, &recipe.pixel_edits)?;
@@ -749,6 +775,7 @@ mod tests {
             height,
             ops: Vec::new(),
             inverted: false,
+            expand: 0,
             feather: 0.0,
         }
     }
@@ -777,6 +804,7 @@ mod tests {
             height: 10,
             ops: Vec::new(),
             inverted: false,
+            expand: 0,
             feather: 0.0,
             pixel_edits: Vec::new(),
         };
@@ -833,6 +861,7 @@ mod tests {
                 height: 4,
                 ops: Vec::new(),
                 inverted: false,
+                expand: 0,
                 feather: 0.0,
                 pixel_edits: Vec::new(),
             };
@@ -871,6 +900,7 @@ mod tests {
             height: 8,
             ops: Vec::new(),
             inverted: false,
+            expand: 0,
             feather: 0.0,
             pixel_edits: Vec::new(),
         };
@@ -911,6 +941,7 @@ mod tests {
             height: 4,
             ops: Vec::new(),
             inverted: false,
+            expand: 0,
             feather: 0.0,
             pixel_edits: Vec::new(),
         };
@@ -973,6 +1004,7 @@ mod tests {
                 height: 4,
                 ops: Vec::new(),
                 inverted: false,
+                expand: 0,
                 feather: 0.0,
                 pixel_edits: Vec::new(),
             };
@@ -1135,7 +1167,12 @@ mod tests {
                     area_index: None,
                     ops: Vec::new(),
                     inverted: false,
+                    expand: 0,
                     feather: 0.0,
+                    rotation: None,
+                    flip_h: None,
+                    flip_v: None,
+                    pixel_edits: Vec::new(),
                 },
                 BatchCropItem {
                     source_path: invalid.to_string_lossy().to_string(),
@@ -1146,7 +1183,12 @@ mod tests {
                     area_index: None,
                     ops: Vec::new(),
                     inverted: false,
+                    expand: 0,
                     feather: 0.0,
+                    rotation: None,
+                    flip_h: None,
+                    flip_v: None,
+                    pixel_edits: Vec::new(),
                 },
                 BatchCropItem {
                     source_path: valid2.to_string_lossy().to_string(),
@@ -1157,7 +1199,12 @@ mod tests {
                     area_index: None,
                     ops: Vec::new(),
                     inverted: false,
+                    expand: 0,
                     feather: 0.0,
+                    rotation: None,
+                    flip_h: None,
+                    flip_v: None,
+                    pixel_edits: Vec::new(),
                 },
             ],
         };
@@ -1206,6 +1253,7 @@ mod tests {
                 },
             }],
             inverted: false,
+            expand: 0,
             feather: 0.0,
             pixel_edits: Vec::new(),
         };
@@ -1264,6 +1312,7 @@ mod tests {
                 },
             }],
             inverted: false,
+            expand: 0,
             feather: 0.0,
             pixel_edits: vec![PixelEditOp {
                 mode: PixelEditMode::Erase,
@@ -1277,6 +1326,7 @@ mod tests {
                     },
                 }],
                 inverted: false,
+                expand: 0,
                 feather: 0.0,
             }],
         };
@@ -1288,5 +1338,107 @@ mod tests {
         assert_eq!(exported.get_pixel(5, 5)[3], 0);
         // Original on disk is 100% untouched
         assert_eq!(bytes_before, fs::read(&src_path).unwrap());
+    }
+
+    #[test]
+    fn batch_items_respect_per_image_rotation_and_flip_without_leaking() {
+        let dir = tempdir().unwrap();
+        let img_a_path = dir.path().join("a.png");
+        let img_b_path = dir.path().join("b.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let img_a = make_pattern_image(12, 8);
+        let img_b = make_pattern_image(12, 8);
+        img_a.save(&img_a_path).unwrap();
+        img_b.save(&img_b_path).unwrap();
+
+        // Active image A is rotated 90° and flipped horizontally; image B has NO transform
+        let recipe = BatchItemsRecipe {
+            output_dir: out_dir.to_string_lossy().to_string(),
+            rotation: 90,
+            flip_h: true,
+            flip_v: false,
+            items: vec![
+                BatchCropItem {
+                    source_path: img_a_path.to_string_lossy().to_string(),
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 4,
+                    area_index: None,
+                    ops: Vec::new(),
+                    inverted: false,
+                    expand: 0,
+                    feather: 0.0,
+                    rotation: Some(90),
+                    flip_h: Some(true),
+                    flip_v: Some(false),
+                    pixel_edits: Vec::new(),
+                },
+                BatchCropItem {
+                    source_path: img_b_path.to_string_lossy().to_string(),
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 4,
+                    area_index: None,
+                    ops: Vec::new(),
+                    inverted: false,
+                    expand: 0,
+                    feather: 0.0,
+                    rotation: Some(0),
+                    flip_h: Some(false),
+                    flip_v: Some(false),
+                    pixel_edits: Vec::new(),
+                },
+            ],
+        };
+
+        let res = export_batch_items_png(&recipe).unwrap();
+        assert_eq!(res.exported_files.len(), 2);
+        assert!(res.skipped.is_empty());
+
+        let expected_a = DynamicImage::ImageRgba8(img_a)
+            .rotate90()
+            .fliph()
+            .to_rgba8();
+        let exported_a = image::open(&res.exported_files[0]).unwrap().to_rgba8();
+        let exported_b = image::open(&res.exported_files[1]).unwrap().to_rgba8();
+
+        // Image A must have its own 90°+flipH pixels
+        assert_eq!(exported_a.get_pixel(2, 1), expected_a.get_pixel(2, 1));
+        // Image B must have its own unrotated, unflipped pixels (no leak from A)
+        assert_eq!(exported_b.get_pixel(2, 1), img_b.get_pixel(2, 1));
+        assert_ne!(exported_a.get_pixel(2, 1), exported_b.get_pixel(2, 1));
+    }
+
+    #[test]
+    fn exporting_to_nonexistent_folder_returns_clear_error() {
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("src.png");
+        make_pattern_image(16, 16).save(&src_path).unwrap();
+
+        let missing_dir = dir.path().join("pasta_apagada");
+        let recipe = CropRecipe {
+            source_path: src_path.to_string_lossy().to_string(),
+            output_dir: missing_dir.to_string_lossy().to_string(),
+            output_name: Some("teste".to_string()),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            x: 0,
+            y: 0,
+            width: 8,
+            height: 8,
+            ops: Vec::new(),
+            inverted: false,
+            expand: 0,
+            feather: 0.0,
+            pixel_edits: Vec::new(),
+        };
+
+        let err = crop_and_export_png(&recipe).unwrap_err();
+        assert!(err.contains("Pasta de destino inválida"));
     }
 }

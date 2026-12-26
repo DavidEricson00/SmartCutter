@@ -9,6 +9,7 @@ import { ConfirmCloseModal } from "./panels/ConfirmCloseModal";
 import { ExportModal } from "./panels/ExportModal";
 import { MenuBar } from "./panels/MenuBar";
 import { SavedAreasModal } from "./panels/SavedAreasModal";
+import { SelectionModifyModal } from "./panels/SelectionModifyModal";
 import { SizeMismatchModal } from "./panels/SizeMismatchModal";
 import { StatusBar } from "./panels/StatusBar";
 import { ThumbnailStrip } from "./panels/ThumbnailStrip";
@@ -18,6 +19,7 @@ import {
   doesRectFitSize,
   ExportResult,
   ImageInfo,
+  isAnyModalOpen,
   SavedArea,
   SpriteCellCount,
   TrimBounds,
@@ -467,20 +469,28 @@ function App() {
           const res = await invoke<BatchCropResult>("export_batch_items_png", {
             recipe: {
               outputDir: state.outputDir,
-              rotation: state.rotation,
-              flipH: state.flipH,
-              flipV: state.flipV,
-              items: state.images.map((i) => ({
-                sourcePath: i.path,
-                x: state.selection!.x,
-                y: state.selection!.y,
-                width: state.selection!.width,
-                height: state.selection!.height,
-                ops: state.selection!.ops,
-                inverted: state.selection!.inverted,
-                feather: state.selection!.feather,
-                areaIndex: null,
-              })),
+              rotation: 0,
+              flipH: false,
+              flipV: false,
+              items: state.images.map((i) => {
+                const doc = state.docStates[i.path];
+                return {
+                  sourcePath: i.path,
+                  x: state.selection!.x,
+                  y: state.selection!.y,
+                  width: state.selection!.width,
+                  height: state.selection!.height,
+                  ops: state.selection!.ops,
+                  inverted: state.selection!.inverted,
+                  expand: state.selection!.expand,
+                  feather: state.selection!.feather,
+                  rotation: doc?.rotation ?? 0,
+                  flipH: doc?.flipH ?? false,
+                  flipV: doc?.flipV ?? false,
+                  pixelEdits: doc?.pixelEdits ?? [],
+                  areaIndex: null,
+                };
+              }),
             },
           });
           const skippedPaths = new Set(res.skipped.map((s) => s.sourcePath));
@@ -657,6 +667,7 @@ function App() {
             height: state.selection.height,
             ops: state.selection.ops,
             inverted: state.selection.inverted,
+            expand: state.selection.expand,
             feather: state.selection.feather,
             pixelEdits: state.pixelEdits,
           },
@@ -720,17 +731,25 @@ function App() {
             rotation: 0,
             flipH: false,
             flipV: false,
-            items: items.map((it) => ({
-              sourcePath: it.sourcePath,
-              x: it.area.x,
-              y: it.area.y,
-              width: it.area.width,
-              height: it.area.height,
-              ops: it.area.ops,
-              inverted: it.area.inverted,
-              feather: it.area.feather,
-              areaIndex: it.areaIndex ?? null,
-            })),
+            items: items.map((it) => {
+              const doc = state.docStates[it.sourcePath];
+              return {
+                sourcePath: it.sourcePath,
+                x: it.area.x,
+                y: it.area.y,
+                width: it.area.width,
+                height: it.area.height,
+                ops: it.area.ops,
+                inverted: it.area.inverted,
+                expand: it.area.expand,
+                feather: it.area.feather,
+                rotation: doc?.rotation ?? 0,
+                flipH: doc?.flipH ?? false,
+                flipV: doc?.flipV ?? false,
+                pixelEdits: doc?.pixelEdits ?? [],
+                areaIndex: it.areaIndex ?? null,
+              };
+            }),
           },
         });
         const skippedPaths = new Set(res.skipped.map((s) => s.sourcePath));
@@ -1034,6 +1053,7 @@ function App() {
       }
 
       if (!mod) return;
+      if (isAnyModalOpen(useEditorStore.getState())) return;
 
       if (key === "z" && !isInputFocused(e.target)) {
         e.preventDefault();
@@ -1093,8 +1113,6 @@ function App() {
       <ToolOptionsBar
         onOpenExportModal={() => openExportModal("active")}
         onOpenBatchExportModal={() => openExportModal("batch")}
-        onSaveAreaJson={handleSaveAreaJson}
-        onLoadAreaJson={handleLoadAreaJson}
       />
       <main className="workspace">
         <ToolRail />
@@ -1124,6 +1142,7 @@ function App() {
       />
 
       <SizeMismatchModal onResolve={handleResolveSizeMismatch} />
+      <SelectionModifyModal />
 
       {toast && (
         <div className={`toast is-${toast.kind}`} role="status">

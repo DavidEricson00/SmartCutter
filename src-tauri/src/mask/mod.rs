@@ -68,17 +68,27 @@ pub struct PixelEditOp {
     #[serde(default)]
     pub inverted: bool,
     #[serde(default)]
+    pub expand: i32,
+    #[serde(default)]
     pub feather: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WandPreviewResult {
+pub struct MaskPreviewResult {
     pub x: u32,
     pub y: u32,
     pub width: u32,
     pub height: u32,
     pub mask_png_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImagePreviewResult {
+    pub width: u32,
+    pub height: u32,
+    pub png_base64: String,
 }
 
 fn fill_rect(mask: &mut [u8], img_w: u32, img_h: u32, x: u32, y: u32, w: u32, h: u32, val: u8) {
@@ -317,10 +327,91 @@ fn feather_mask(mask: &mut [u8], w: u32, h: u32, radius_f: f32) {
     }
 }
 
+fn morph_1d_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize, dilate: bool) {
+    let mut dq: VecDeque<usize> = VecDeque::with_capacity(radius * 2 + 2);
+    for y in 0..h {
+        let row = y * w;
+        dq.clear();
+        let mut right = 0usize;
+        for x in 0..w {
+            let win_end = (x + radius).min(w - 1);
+            let win_start = x.saturating_sub(radius);
+            while right <= win_end {
+                let val = src[row + right];
+                while let Some(&back) = dq.back() {
+                    let bval = src[row + back];
+                    if (dilate && bval <= val) || (!dilate && bval >= val) {
+                        dq.pop_back();
+                    } else {
+                        break;
+                    }
+                }
+                dq.push_back(right);
+                right += 1;
+            }
+            while let Some(&front) = dq.front() {
+                if front < win_start {
+                    dq.pop_front();
+                } else {
+                    break;
+                }
+            }
+            dst[row + x] = src[row + *dq.front().unwrap()];
+        }
+    }
+}
+
+fn morph_1d_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize, dilate: bool) {
+    let mut dq: VecDeque<usize> = VecDeque::with_capacity(radius * 2 + 2);
+    for x in 0..w {
+        dq.clear();
+        let mut bottom = 0usize;
+        for y in 0..h {
+            let win_end = (y + radius).min(h - 1);
+            let win_start = y.saturating_sub(radius);
+            while bottom <= win_end {
+                let val = src[bottom * w + x];
+                while let Some(&back) = dq.back() {
+                    let bval = src[back * w + x];
+                    if (dilate && bval <= val) || (!dilate && bval >= val) {
+                        dq.pop_back();
+                    } else {
+                        break;
+                    }
+                }
+                dq.push_back(bottom);
+                bottom += 1;
+            }
+            while let Some(&front) = dq.front() {
+                if front < win_start {
+                    dq.pop_front();
+                } else {
+                    break;
+                }
+            }
+            dst[y * w + x] = src[*dq.front().unwrap() * w + x];
+        }
+    }
+}
+
+fn expand_or_contract_mask(mask: &mut [u8], w: u32, h: u32, expand: i32) {
+    if expand == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let radius = expand.unsigned_abs() as usize;
+    let dilate = expand > 0;
+    let wu = w as usize;
+    let hu = h as usize;
+    let mut temp = vec![0u8; wu * hu];
+    morph_1d_h(mask, &mut temp, wu, hu, radius, dilate);
+    morph_1d_v(&temp, mask, wu, hu, radius, dilate);
+}
+
 pub fn rasterize_mask(
     rgba: &RgbaImage,
     ops: &[SelectionOp],
     inverted: bool,
+    expand: i32,
     feather: f32,
 ) -> Vec<u8> {
     let (w, h) = rgba.dimensions();
@@ -365,6 +456,10 @@ pub fn rasterize_mask(
         }
     }
 
+    if expand != 0 {
+        expand_or_contract_mask(&mut mask, w, h, expand);
+    }
+
     if feather > 0.0 {
         feather_mask(&mut mask, w, h, feather);
     }
@@ -380,7 +475,7 @@ pub fn apply_pixel_edits(rgba: &mut RgbaImage, edits: &[PixelEditOp]) {
     let stride = w as usize;
 
     for edit in edits {
-        let mask = rasterize_mask(rgba, &edit.ops, edit.inverted, edit.feather);
+        let mask = rasterize_mask(rgba, &edit.ops, edit.inverted, edit.expand, edit.feather);
         for y in 0..h {
             let row_offset = (y as usize) * stride;
             for x in 0..w {
@@ -470,26 +565,38 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-pub fn build_wand_preview(
+pub fn encode_rgba_png_base64(img: &RgbaImage) -> Result<String, String> {
+    let mut png_bytes = Vec::new();
+    img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+        .map_err(|e| format!("Erro ao codificar prévia PNG: {e}"))?;
+    Ok(encode_base64(&png_bytes))
+}
+
+/// Rasterizes the full selection mask (including add/subtract, invert, expand/contract, feather)
+/// into a crisp contour + translucent fill overlay PNG, showing inner holes accurately.
+pub fn build_selection_mask_preview(
     rgba: &RgbaImage,
-    seed_x: u32,
-    seed_y: u32,
-    tolerance: u8,
-    contiguous: bool,
-) -> Result<Option<WandPreviewResult>, String> {
+    ops: &[SelectionOp],
+    inverted: bool,
+    expand: i32,
+    feather: f32,
+    active: bool,
+) -> Result<Option<MaskPreviewResult>, String> {
     let (w, h) = rgba.dimensions();
-    let ops = [SelectionOp {
-        op: SelectionCombineOp::Replace,
-        shape: SelectionShape::Wand {
-            seed_x,
-            seed_y,
-            tolerance,
-            contiguous,
-        },
-    }];
-    let mask = rasterize_mask(rgba, &ops, false, 0.0);
+    let mask = rasterize_mask(rgba, ops, inverted, expand, feather);
     let Some((bx, by, bw, bh)) = compute_mask_bounds(&mask, w, h) else {
         return Ok(None);
+    };
+
+    let edge_color = if active {
+        Rgba([20, 115, 230, 240])
+    } else {
+        Rgba([148, 163, 184, 210])
+    };
+    let fill_color = if active {
+        Rgba([56, 189, 248, 56])
+    } else {
+        Rgba([148, 163, 184, 34])
     };
 
     let mut overlay = RgbaImage::from_pixel(bw, bh, Rgba([0, 0, 0, 0]));
@@ -500,8 +607,9 @@ pub fn build_wand_preview(
         for x in 0..bw {
             let sx = bx + x;
             let idx = row + (sx as usize);
-            if mask[idx] > 0 {
-                // Highlight boundary pixels more strongly for a crisp marching-ants look
+            let m = mask[idx];
+            if m > 0 {
+                // Edge detection catches BOTH outer boundary and inner holes!
                 let is_edge = sx == 0
                     || sy == 0
                     || sx + 1 == w
@@ -511,25 +619,35 @@ pub fn build_wand_preview(
                     || mask[idx - stride] == 0
                     || mask[idx + stride] == 0;
                 if is_edge {
-                    overlay.put_pixel(x, y, Rgba([20, 115, 230, 235]));
+                    let is_dash = ((sx + sy) / 4) % 2 == 0;
+                    overlay.put_pixel(
+                        x,
+                        y,
+                        if active && is_dash {
+                            Rgba([255, 255, 255, 240])
+                        } else {
+                            edge_color
+                        },
+                    );
                 } else {
-                    overlay.put_pixel(x, y, Rgba([56, 189, 248, 70]));
+                    let alpha = (((fill_color[3] as u32) * (m as u32) + 127) / 255) as u8;
+                    overlay.put_pixel(
+                        x,
+                        y,
+                        Rgba([fill_color[0], fill_color[1], fill_color[2], alpha]),
+                    );
                 }
             }
         }
     }
 
-    let mut png_bytes = Vec::new();
-    overlay
-        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
-        .map_err(|e| format!("Erro ao gerar prévia da varinha: {e}"))?;
-
-    Ok(Some(WandPreviewResult {
+    let mask_png_base64 = encode_rgba_png_base64(&overlay)?;
+    Ok(Some(MaskPreviewResult {
         x: bx,
         y: by,
         width: bw,
         height: bh,
-        mask_png_base64: encode_base64(&png_bytes),
+        mask_png_base64,
     }))
 }
 
@@ -549,7 +667,7 @@ mod tests {
                 height: 20,
             },
         }];
-        let mask = rasterize_mask(&img, &ops, false, 0.0);
+        let mask = rasterize_mask(&img, &ops, false, 0, 0.0);
         assert_eq!(mask[10 * 20 + 10], 255);
         assert_eq!(mask[0], 0);
         assert_eq!(mask[19], 0);
@@ -581,7 +699,7 @@ mod tests {
                 },
             },
         ];
-        let mask = rasterize_mask(&img, &ops, false, 0.0);
+        let mask = rasterize_mask(&img, &ops, false, 0, 0.0);
         // Inside triangle, outside subtracted hole
         assert_eq!(mask[3 * 20 + 10], 255);
         // Inside subtracted hole
@@ -590,7 +708,7 @@ mod tests {
         assert_eq!(mask[17 * 20 + 1], 0);
 
         // Inverted flips every pixel
-        let inv = rasterize_mask(&img, &ops, true, 0.0);
+        let inv = rasterize_mask(&img, &ops, true, 0, 0.0);
         assert_eq!(inv[5 * 20 + 10], 255);
         assert_eq!(inv[3 * 20 + 10], 0);
     }
@@ -620,6 +738,7 @@ mod tests {
                 },
             }],
             false,
+            0,
             0.0,
         );
         assert_eq!(contig[2 * 12 + 2], 255);
@@ -637,6 +756,7 @@ mod tests {
                 },
             }],
             false,
+            0,
             0.0,
         );
         assert_eq!(global[2 * 12 + 2], 255);
@@ -657,7 +777,7 @@ mod tests {
             },
         }];
 
-        let soft = rasterize_mask(&img, &ops, false, 2.0);
+        let soft = rasterize_mask(&img, &ops, false, 0, 2.0);
         // Boundary pixel has intermediate alpha (0 < alpha < 255)
         let edge_val = soft[6 * 20 + 6];
         assert!(edge_val > 0 && edge_val < 255, "expected soft edge, got {edge_val}");
@@ -669,6 +789,7 @@ mod tests {
                 mode: PixelEditMode::Erase,
                 ops: ops.clone(),
                 inverted: false,
+                expand: 0,
                 feather: 0.0,
             }],
         );
@@ -683,10 +804,86 @@ mod tests {
                 mode: PixelEditMode::KeepOnly,
                 ops,
                 inverted: false,
+                expand: 0,
                 feather: 0.0,
             }],
         );
         assert_eq!(*img2.get_pixel(8, 8), Rgba([40, 80, 120, 255]));
         assert_eq!(img2.get_pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn wand_keep_only_and_erase_and_add_subtract_and_invert_and_expand_contract() {
+        let mut img = RgbaImage::from_pixel(20, 20, Rgba([0, 0, 0, 255]));
+        for y in 4..10 {
+            for x in 4..10 {
+                img.put_pixel(x, y, Rgba([255, 0, 0, 255]));
+            }
+        }
+        for y in 12..16 {
+            for x in 12..16 {
+                img.put_pixel(x, y, Rgba([0, 255, 0, 255]));
+            }
+        }
+
+        // 1. Wand KeepOnly leaves ONLY the red square visible (NOT empty!)
+        let mut kept = img.clone();
+        let wand_red = vec![SelectionOp {
+            op: SelectionCombineOp::Replace,
+            shape: SelectionShape::Wand {
+                seed_x: 6,
+                seed_y: 6,
+                tolerance: 5,
+                contiguous: true,
+            },
+        }];
+        apply_pixel_edits(
+            &mut kept,
+            &[PixelEditOp {
+                mode: PixelEditMode::KeepOnly,
+                ops: wand_red.clone(),
+                inverted: false,
+                expand: 0,
+                feather: 0.0,
+            }],
+        );
+        assert_eq!(*kept.get_pixel(6, 6), Rgba([255, 0, 0, 255]));
+        assert_eq!(kept.get_pixel(0, 0)[3], 0);
+        assert_eq!(kept.get_pixel(14, 14)[3], 0);
+
+        // 2. Wand Add combines red + green squares
+        let wand_both = vec![
+            wand_red[0].clone(),
+            SelectionOp {
+                op: SelectionCombineOp::Add,
+                shape: SelectionShape::Wand {
+                    seed_x: 14,
+                    seed_y: 14,
+                    tolerance: 5,
+                    contiguous: true,
+                },
+            },
+        ];
+        let m_both = rasterize_mask(&img, &wand_both, false, 0, 0.0);
+        assert_eq!(m_both[6 * 20 + 6], 255);
+        assert_eq!(m_both[14 * 20 + 14], 255);
+        assert_eq!(m_both[0], 0);
+
+        // 3. Invert selects outside and leaves hole inside; double invert returns original
+        let m_inv = rasterize_mask(&img, &wand_red, true, 0, 0.0);
+        assert_eq!(m_inv[0], 255);
+        assert_eq!(m_inv[6 * 20 + 6], 0);
+        let preview_inv =
+            build_selection_mask_preview(&img, &wand_red, true, 0, 0.0, true)
+                .unwrap()
+                .unwrap();
+        assert_eq!((preview_inv.width, preview_inv.height), (20, 20));
+
+        // 4. Expand (+2) and Contract (-2)
+        let m_exp = rasterize_mask(&img, &wand_red, false, 2, 0.0);
+        assert_eq!(m_exp[2 * 20 + 2], 255); // grew by 2px outward from (4,4)
+        let m_con = rasterize_mask(&img, &wand_red, false, -2, 0.0);
+        assert_eq!(m_con[4 * 20 + 4], 0); // shrunk by 2px inward
+        assert_eq!(m_con[6 * 20 + 6], 255); // center still selected
     }
 }

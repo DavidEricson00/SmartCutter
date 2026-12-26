@@ -13,7 +13,7 @@ interface MenuBarProps {
   onLoadAreaJson: () => void;
 }
 
-type MenuId = "arquivo" | "editar" | "imagem";
+type MenuId = "arquivo" | "editar" | "selecionar" | "imagem";
 
 export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenImages,
@@ -37,6 +37,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   const setSelection = useEditorStore((s) => s.setSelection);
   const invertActiveSelection = useEditorStore((s) => s.invertActiveSelection);
+  const setSelectionModifyModal = useEditorStore((s) => s.setSelectionModifyModal);
   const eraseActiveSelection = useEditorStore((s) => s.eraseActiveSelection);
   const keepOnlyActiveSelection = useEditorStore((s) => s.keepOnlyActiveSelection);
   const undo = useEditorStore((s) => s.undo);
@@ -56,13 +57,16 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenMenu(null);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpenMenu(null);
+      }
     };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [openMenu]);
 
@@ -182,34 +186,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
               <button
                 type="button"
                 className="menu-action"
-                disabled={!image}
-                onClick={() => runAndClose(selectFullImage)}
-              >
-                <span>Selecionar tudo</span>
-                <span className="menu-shortcut">Ctrl+A</span>
-              </button>
-              <button
-                type="button"
-                className="menu-action"
-                disabled={!selection}
-                onClick={() => runAndClose(invertActiveSelection)}
-              >
-                <span>Inverter seleção</span>
-                <span className="menu-shortcut">Ctrl+Shift+I</span>
-              </button>
-              <button
-                type="button"
-                className="menu-action"
-                disabled={!selection}
-                onClick={() => runAndClose(() => setSelection(null, true))}
-              >
-                <span>Limpar seleção</span>
-                <span className="menu-shortcut">Esc</span>
-              </button>
-              <div className="menu-sep" />
-              <button
-                type="button"
-                className="menu-action"
                 disabled={!selection}
                 onClick={() => runAndClose(eraseActiveSelection)}
               >
@@ -243,6 +219,75 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 onClick={() => runAndClose(() => setSavedAreasModalOpen(true))}
               >
                 <span>Áreas salvas...</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-root">
+          <button
+            type="button"
+            className={`menu-trigger${openMenu === "selecionar" ? " is-open" : ""}`}
+            onClick={() =>
+              setOpenMenu((m) => (m === "selecionar" ? null : "selecionar"))
+            }
+            onMouseEnter={() => openMenu && setOpenMenu("selecionar")}
+          >
+            Selecionar
+          </button>
+          {openMenu === "selecionar" && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(selectFullImage)}
+              >
+                <span>Tudo</span>
+                <span className="menu-shortcut">Ctrl+A</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(() => setSelection(null, true))}
+              >
+                <span>Desmarcar</span>
+                <span className="menu-shortcut">Esc</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(invertActiveSelection)}
+              >
+                <span>Inverter</span>
+                <span className="menu-shortcut">Ctrl+Shift+I</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(() => setSelectionModifyModal("expand"))}
+              >
+                <span>Expandir...</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(() => setSelectionModifyModal("contract"))}
+              >
+                <span>Contrair...</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(() => setSelectionModifyModal("feather"))}
+              >
+                <span>Suavizar...</span>
               </button>
             </div>
           )}
