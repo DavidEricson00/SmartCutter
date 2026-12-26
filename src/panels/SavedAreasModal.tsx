@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Check, FolderInput, Images, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { SavedArea, useEditorStore } from "../store/useEditorStore";
+import { formatAreaCount, formatDeleteAreaMessage } from "./savedAreaDialog";
 
 interface SavedAreasModalProps {
   onApplySavedArea: (area: SavedArea) => void;
@@ -19,7 +20,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
   const savedAreas = useEditorStore((s) => s.savedAreas);
   const image = useEditorStore((s) => s.image);
   const images = useEditorStore((s) => s.images);
-  const selection = useEditorStore((s) => s.selection);
+  const areas = useEditorStore((s) => s.areas);
 
   const setSavedAreasModalOpen = useEditorStore((s) => s.setSavedAreasModalOpen);
   const saveCurrentAreaToLibrary = useEditorStore((s) => s.saveCurrentAreaToLibrary);
@@ -29,40 +30,93 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<SavedArea | null>(null);
 
+  const cancelRenameRef = useRef(false);
+  const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Reset modal transient state ONLY when the modal opens/closes
   useEffect(() => {
     if (!isOpen) return;
     setNewName(image ? image.stem : "");
     setEditingId(null);
+    setPendingDelete(null);
+  }, [image, isOpen]);
+
+  // Focus "Cancelar" button by default in delete confirmation so Enter doesn't accidentally delete
+  useEffect(() => {
+    if (pendingDelete) {
+      cancelDeleteBtnRef.current?.focus();
+    }
+  }, [pendingDelete]);
+
+  // Layered Escape handling: delete confirm -> rename -> modal
+  useEffect(() => {
+    if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !editingId) {
-        setSavedAreasModalOpen(false);
+      if (e.key !== "Escape") return;
+      if (pendingDelete) {
+        e.preventDefault();
+        setPendingDelete(null);
+        return;
       }
+      if (editingId) {
+        e.preventDefault();
+        cancelRenameRef.current = true;
+        setEditingId(null);
+        return;
+      }
+      setSavedAreasModalOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editingId, image, isOpen, setSavedAreasModalOpen]);
+  }, [editingId, isOpen, pendingDelete, setSavedAreasModalOpen]);
 
   if (!isOpen) return null;
 
+  const hasSelection = Boolean(image && areas.length > 0);
+
   const handleSaveCurrent = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!image || !selection) return;
+    if (!hasSelection) return;
     saveCurrentAreaToLibrary(newName);
     setNewName("");
   };
 
+  const startRename = (area: SavedArea) => {
+    cancelRenameRef.current = false;
+    setEditingId(area.id);
+    setEditName(area.name);
+  };
+
   const commitRename = (id: string) => {
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      return;
+    }
     if (editName.trim()) {
       renameSavedArea(id, editName);
     }
     setEditingId(null);
   };
 
+  const cancelRename = () => {
+    cancelRenameRef.current = true;
+    setEditingId(null);
+  };
+
+  const handleConfirmDelete = () => {
+    if (!pendingDelete) return;
+    deleteSavedArea(pendingDelete.id);
+    setPendingDelete(null);
+  };
+
   return (
     <div
       className="modal-backdrop"
-      onMouseDown={() => setSavedAreasModalOpen(false)}
+      onMouseDown={() => {
+        if (!pendingDelete) setSavedAreasModalOpen(false);
+      }}
     >
       <div
         className="modal-dialog saved-areas-dialog"
@@ -88,10 +142,12 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
             <input
               type="text"
               value={newName}
-              disabled={!image || !selection}
+              disabled={!hasSelection}
               placeholder={
-                selection
-                  ? "Nome da área atual"
+                hasSelection
+                  ? areas.length > 1
+                    ? `Nome do conjunto (${areas.length} áreas)`
+                    : "Nome da área atual"
                   : "Desenhe uma seleção para salvar"
               }
               onChange={(e) => setNewName(e.target.value)}
@@ -99,8 +155,8 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
             <button
               type="submit"
               className="btn-export-primary"
-              disabled={!image || !selection}
-              title="Salvar área atual"
+              disabled={!hasSelection}
+              title="Salvar seleção atual"
             >
               <Plus size={14} />
               <span>Salvar</span>
@@ -113,6 +169,12 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
             <div className="saved-areas-list">
               {savedAreas.map((area) => {
                 const isEditing = editingId === area.id;
+                const first = area.areas[0];
+                const metaText =
+                  area.areas.length === 1 && first
+                    ? `1 área, ${first.width}×${first.height} em (${first.x}, ${first.y}), origem ${area.sourceWidth}×${area.sourceHeight}`
+                    : `${formatAreaCount(area.areas.length)}, origem ${area.sourceWidth}×${area.sourceHeight}`;
+
                 return (
                   <div key={area.id} className="saved-area-row">
                     <div className="saved-area-info">
@@ -124,18 +186,21 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter") commitRename(area.id);
-                            if (e.key === "Escape") setEditingId(null);
+                            e.stopPropagation();
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitRename(area.id);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              cancelRename();
+                            }
                           }}
                           onBlur={() => commitRename(area.id)}
                         />
                       ) : (
                         <div className="saved-area-name">{area.name}</div>
                       )}
-                      <div className="saved-area-meta">
-                        {area.width}×{area.height} em ({area.x}, {area.y}), origem{" "}
-                        {area.sourceWidth}×{area.sourceHeight}
-                      </div>
+                      <div className="saved-area-meta">{metaText}</div>
                     </div>
 
                     <div className="saved-area-actions">
@@ -170,8 +235,9 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                         <button
                           type="button"
                           className="btn-flat"
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => commitRename(area.id)}
-                          title="Confirmar nome"
+                          title="Confirmar nome (Enter)"
                         >
                           <Check size={13} />
                         </button>
@@ -179,10 +245,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                         <button
                           type="button"
                           className="btn-flat"
-                          onClick={() => {
-                            setEditingId(area.id);
-                            setEditName(area.name);
-                          }}
+                          onClick={() => startRename(area)}
                           title="Renomear"
                         >
                           <Pencil size={13} />
@@ -192,7 +255,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                       <button
                         type="button"
                         className="btn-flat"
-                        onClick={() => deleteSavedArea(area.id)}
+                        onClick={() => setPendingDelete(area)}
                         title="Excluir"
                       >
                         <Trash2 size={13} />
@@ -210,12 +273,12 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
             <button
               type="button"
               className="btn-secondary-compact"
-              disabled={!image || !selection}
+              disabled={!hasSelection}
               onClick={() => {
                 setSavedAreasModalOpen(false);
                 onSaveAreaJson();
               }}
-              title="Salvar área em arquivo JSON"
+              title="Salvar em arquivo JSON"
             >
               <Save size={13} />
               <span>Salvar JSON</span>
@@ -227,7 +290,7 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
                 setSavedAreasModalOpen(false);
                 onLoadAreaJson();
               }}
-              title="Carregar área de arquivo JSON"
+              title="Carregar de arquivo JSON"
             >
               <FolderInput size={13} />
               <span>Carregar JSON</span>
@@ -242,6 +305,56 @@ export const SavedAreasModal: React.FC<SavedAreasModalProps> = ({
           </button>
         </div>
       </div>
+
+      {pendingDelete && (
+        <div
+          className="modal-backdrop modal-backdrop-nested"
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            setPendingDelete(null);
+          }}
+        >
+          <div
+            className="modal-dialog confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-area-title"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2 id="confirm-delete-area-title">Excluir área salva</h2>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setPendingDelete(null)}
+                aria-label="Cancelar"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="confirm-body">
+              <p>{formatDeleteAreaMessage(pendingDelete)}</p>
+            </div>
+            <div className="modal-footer">
+              <button
+                ref={cancelDeleteBtnRef}
+                type="button"
+                className="btn-secondary-compact"
+                onClick={() => setPendingDelete(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-secondary-compact btn-danger-subtle"
+                onClick={handleConfirmDelete}
+              >
+                Excluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

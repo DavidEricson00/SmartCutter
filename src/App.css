@@ -808,6 +808,46 @@ body,
   z-index: 100;
 }
 
+.modal-backdrop-nested {
+  z-index: 120;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.carousel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  background: var(--chrome-bar);
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+}
+
+.carousel-btn {
+  width: 24px;
+  height: 22px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.carousel-btn:hover {
+  background: var(--chrome-elevated);
+}
+
+.carousel-counter {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .modal-dialog {
   width: 560px;
   max-width: calc(100vw - 32px);

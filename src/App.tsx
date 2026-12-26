@@ -63,10 +63,7 @@ interface MultiCropResult {
 }
 
 interface SavedAreaJson {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  areas: Rect[];
   sourceWidth: number;
   sourceHeight: number;
 }
@@ -96,7 +93,6 @@ function App() {
   const discardAllInCloseQueue = useEditorStore((s) => s.discardAllInCloseQueue);
   const markExported = useEditorStore((s) => s.markExported);
   const setOutputDir = useEditorStore((s) => s.setOutputDir);
-  const setSelection = useEditorStore((s) => s.setSelection);
   const setAreas = useEditorStore((s) => s.setAreas);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
   const setActiveTool = useEditorStore((s) => s.setActiveTool);
@@ -156,7 +152,8 @@ function App() {
           const info = await invoke<ImageInfo>("inspect_image", { path });
           loaded.push(info);
         } catch (err) {
-          errors.push(String(err));
+          const name = path.split(/[/\\]/).pop() ?? path;
+          errors.push(`${name}: ${String(err)}`);
         }
       }
 
@@ -165,9 +162,12 @@ function App() {
       }
       if (errors.length > 0) {
         setToast({
-          kind: "error",
-          title: "Não foi possível abrir alguns arquivos",
-          detail: errors[0],
+          kind: loaded.length > 0 ? "warning" : "error",
+          title:
+            errors.length === 1
+              ? "Não foi possível abrir 1 arquivo"
+              : `Não foi possível abrir ${errors.length} arquivos`,
+          detail: errors.join("; "),
         });
       }
     },
@@ -182,6 +182,8 @@ function App() {
       });
       if (Array.isArray(selected) && selected.length > 0) {
         await openImagePaths(selected);
+      } else if (typeof selected === "string" && (selected as string).length > 0) {
+        await openImagePaths([selected]);
       }
     } catch (err) {
       setToast({
@@ -212,7 +214,7 @@ function App() {
 
   const handleSaveAreaJson = useCallback(async () => {
     const state = useEditorStore.getState();
-    if (!state.image || !state.selection) {
+    if (!state.image || state.areas.length === 0) {
       setToast({
         kind: "warning",
         title: "Nenhuma seleção para salvar",
@@ -233,10 +235,7 @@ function App() {
       await invoke("save_area_json", {
         path: targetPath,
         area: {
-          x: state.selection.x,
-          y: state.selection.y,
-          width: state.selection.width,
-          height: state.selection.height,
+          areas: state.areas,
           sourceWidth: oriented.width,
           sourceHeight: oriented.height,
         },
@@ -244,7 +243,10 @@ function App() {
       setToast({
         kind: "success",
         title: "Área salva em JSON",
-        detail: `${state.selection.width}×${state.selection.height} em (${state.selection.x}, ${state.selection.y})`,
+        detail:
+          state.areas.length === 1
+            ? `${state.areas[0].width}×${state.areas[0].height} em (${state.areas[0].x}, ${state.areas[0].y})`
+            : `${state.areas.length} áreas salvas`,
       });
     } catch (err) {
       setToast({
@@ -263,17 +265,11 @@ function App() {
       });
       if (typeof selected !== "string" || selected.length === 0) return;
 
-      const area = await invoke<SavedAreaJson>("load_area_json", {
+      const loaded = await invoke<SavedAreaJson>("load_area_json", {
         path: selected,
       });
       setActiveTool("rectangle");
       setKeepArea(true);
-      setSelection({
-        x: area.x,
-        y: area.y,
-        width: area.width,
-        height: area.height,
-      });
 
       const state = useEditorStore.getState();
       if (state.image) {
@@ -282,19 +278,28 @@ function App() {
           state.image.height,
           state.rotation
         );
-        if (!doesRectFitSize(area, oriented)) {
-          setToast({
-            kind: "warning",
-            title: "Área carregada não cabe nesta imagem",
-            detail: `Área ${area.width}×${area.height} em (${area.x}, ${area.y}). Origem: ${area.sourceWidth}×${area.sourceHeight}.`,
+        if (
+          oriented.width !== loaded.sourceWidth ||
+          oriented.height !== loaded.sourceHeight
+        ) {
+          setSizeMismatchPrompt({
+            area: loaded,
+            mode: "single",
+            targetPaths: [state.image.path],
+            resolvedItems: [],
           });
           return;
         }
       }
+
+      setAreas(loaded.areas, 0);
       setToast({
         kind: "success",
         title: "Área carregada",
-        detail: `${area.width}×${area.height} em (${area.x}, ${area.y}). Origem: ${area.sourceWidth}×${area.sourceHeight}.`,
+        detail:
+          loaded.areas.length === 1
+            ? `${loaded.areas[0].width}×${loaded.areas[0].height} em (${loaded.areas[0].x}, ${loaded.areas[0].y})`
+            : `${loaded.areas.length} áreas carregadas`,
       });
     } catch (err) {
       setToast({
@@ -303,7 +308,7 @@ function App() {
         detail: String(err),
       });
     }
-  }, [setActiveTool, setKeepArea, setSelection, setToast]);
+  }, [setActiveTool, setAreas, setKeepArea, setSizeMismatchPrompt, setToast]);
 
   // Live tight-bounds preview when Trim tool is active
   useEffect(() => {
@@ -675,7 +680,9 @@ function App() {
   );
 
   const exportBatchItems = useCallback(
-    async (items: Array<{ sourcePath: string; rect: Rect }>) => {
+    async (
+      items: Array<{ sourcePath: string; rect: Rect; areaIndex?: number }>
+    ) => {
       const state = useEditorStore.getState();
       if (!state.outputDir) {
         setToast({
@@ -699,6 +706,7 @@ function App() {
               y: it.rect.y,
               width: it.rect.width,
               height: it.rect.height,
+              areaIndex: it.areaIndex ?? null,
             })),
           },
         });
@@ -709,13 +717,13 @@ function App() {
         if (res.skipped.length > 0) {
           setToast({
             kind: "warning",
-            title: `${res.exportedFiles.length} exportada(s), ${res.skipped.length} ignorada(s)`,
+            title: `${res.exportedFiles.length} exportado(s), ${res.skipped.length} ignorado(s)`,
             detail: res.skipped.map((s) => `${s.fileName}: ${s.reason}`).join("; "),
           });
         } else {
           setToast({
             kind: "success",
-            title: `${res.exportedFiles.length} imagens exportadas`,
+            title: `${res.exportedFiles.length} arquivos exportados`,
             detail: "Área salva aplicada em todas",
           });
         }
@@ -746,7 +754,10 @@ function App() {
         oriented.width === area.sourceWidth &&
         oriented.height === area.sourceHeight
       ) {
-        setAreas([{ x: area.x, y: area.y, width: area.width, height: area.height }], 0);
+        setAreas(
+          area.areas.map((a) => ({ ...a })),
+          0
+        );
         return;
       }
       setSizeMismatchPrompt({
@@ -764,14 +775,22 @@ function App() {
       const state = useEditorStore.getState();
       if (state.images.length === 0) return;
 
-      const resolved: Array<{ sourcePath: string; rect: Rect }> = [];
+      const resolved: Array<{
+        sourcePath: string;
+        rect: Rect;
+        areaIndex?: number;
+      }> = [];
       const mismatchedPaths: string[] = [];
+      const isMulti = area.areas.length > 1;
 
       for (const img of state.images) {
         if (img.width === area.sourceWidth && img.height === area.sourceHeight) {
-          resolved.push({
-            sourcePath: img.path,
-            rect: { x: area.x, y: area.y, width: area.width, height: area.height },
+          area.areas.forEach((r, idx) => {
+            resolved.push({
+              sourcePath: img.path,
+              rect: { ...r },
+              areaIndex: isMulti ? idx + 1 : undefined,
+            });
           });
         } else {
           mismatchedPaths.push(img.path);
@@ -799,26 +818,27 @@ function App() {
       const prompt = state.sizeMismatchPrompt;
       if (!prompt || prompt.targetPaths.length === 0) return;
 
-      const computeRectForPath = (path: string, rot: 0 | 90 | 180 | 270): Rect => {
+      const computeRectsForPath = (
+        path: string,
+        rot: 0 | 90 | 180 | 270
+      ): Rect[] => {
         const img = state.images.find((i) => i.path === path);
-        const baseRect: Rect = {
-          x: prompt.area.x,
-          y: prompt.area.y,
-          width: prompt.area.width,
-          height: prompt.area.height,
-        };
-        if (!img || choice === "keep") return baseRect;
+        if (!img || choice === "keep") {
+          return prompt.area.areas.map((r) => ({ ...r }));
+        }
         const targetSize = getOrientedSize(img.width, img.height, rot);
-        return scaleRectToSize(
-          baseRect,
-          { width: prompt.area.sourceWidth, height: prompt.area.sourceHeight },
-          targetSize
+        return prompt.area.areas.map((r) =>
+          scaleRectToSize(
+            r,
+            { width: prompt.area.sourceWidth, height: prompt.area.sourceHeight },
+            targetSize
+          )
         );
       };
 
       if (prompt.mode === "single") {
-        const rect = computeRectForPath(prompt.targetPaths[0], state.rotation);
-        setAreas([rect], 0);
+        const rects = computeRectsForPath(prompt.targetPaths[0], state.rotation);
+        setAreas(rects, 0);
         setSizeMismatchPrompt(null);
         return;
       }
@@ -827,13 +847,19 @@ function App() {
         ? prompt.targetPaths
         : [prompt.targetPaths[0]];
       const remaining = applyToAll ? [] : prompt.targetPaths.slice(1);
-      const nextResolved = [
-        ...prompt.resolvedItems,
-        ...pathsToResolve.map((p) => ({
-          sourcePath: p,
-          rect: computeRectForPath(p, 0),
-        })),
-      ];
+      const isMulti = prompt.area.areas.length > 1;
+      const added: Array<{ sourcePath: string; rect: Rect; areaIndex?: number }> = [];
+      for (const p of pathsToResolve) {
+        const rects = computeRectsForPath(p, 0);
+        rects.forEach((rect, idx) => {
+          added.push({
+            sourcePath: p,
+            rect,
+            areaIndex: isMulti ? idx + 1 : undefined,
+          });
+        });
+      }
+      const nextResolved = [...prompt.resolvedItems, ...added];
 
       if (remaining.length === 0) {
         setSizeMismatchPrompt(null);

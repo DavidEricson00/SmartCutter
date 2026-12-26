@@ -41,10 +41,7 @@ export interface ImageDocState {
 export interface SavedArea {
   id: string;
   name: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  areas: Rect[];
   sourceWidth: number;
   sourceHeight: number;
 }
@@ -95,16 +92,13 @@ export type CloseQueueOutcome = "close-app" | "continue" | "done";
 
 export interface SizeMismatchPrompt {
   area: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
+    areas: Rect[];
     sourceWidth: number;
     sourceHeight: number;
   };
   mode: "single" | "batch";
   targetPaths: string[];
-  resolvedItems: Array<{ sourcePath: string; rect: Rect }>;
+  resolvedItems: Array<{ sourcePath: string; rect: Rect; areaIndex?: number }>;
 }
 
 export type LastCropAction =
@@ -135,24 +129,85 @@ function saveStoredString(key: string, value: string): void {
   }
 }
 
+function isValidRect(r: unknown): r is Rect {
+  if (!r || typeof r !== "object") return false;
+  const obj = r as Record<string, unknown>;
+  return (
+    typeof obj.x === "number" &&
+    typeof obj.y === "number" &&
+    typeof obj.width === "number" &&
+    typeof obj.height === "number" &&
+    obj.width > 0 &&
+    obj.height > 0
+  );
+}
+
+/**
+ * Parses saved areas from JSON, supporting both the multi-area format
+ * (`areas: Rect[]`) and legacy single-area items (`x, y, width, height`).
+ */
+export function parseSavedAreasJson(raw: string): SavedArea[] {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const result: SavedArea[] = [];
+
+    for (const item of parsed) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        typeof item.id !== "string" ||
+        typeof item.name !== "string" ||
+        typeof item.sourceWidth !== "number" ||
+        typeof item.sourceHeight !== "number"
+      ) {
+        continue;
+      }
+
+      const id = item.id as string;
+      const name = item.name as string;
+      const sourceWidth = item.sourceWidth as number;
+      const sourceHeight = item.sourceHeight as number;
+
+      if (Array.isArray(item.areas)) {
+        const valid = item.areas.filter(isValidRect);
+        if (valid.length > 0) {
+          result.push({
+            id,
+            name,
+            areas: valid,
+            sourceWidth,
+            sourceHeight,
+          });
+        }
+      } else if (isValidRect(item)) {
+        result.push({
+          id,
+          name,
+          areas: [
+            {
+              x: item.x,
+              y: item.y,
+              width: item.width,
+              height: item.height,
+            },
+          ],
+          sourceWidth,
+          sourceHeight,
+        });
+      }
+    }
+    return result;
+  } catch {
+    return [];
+  }
+}
+
 export function loadSavedAreasFromStorage(): SavedArea[] {
   try {
     const raw = localStorage.getItem(STORAGE_SAVED_AREAS_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is SavedArea =>
-        item &&
-        typeof item.id === "string" &&
-        typeof item.name === "string" &&
-        typeof item.x === "number" &&
-        typeof item.y === "number" &&
-        typeof item.width === "number" &&
-        typeof item.height === "number" &&
-        typeof item.sourceWidth === "number" &&
-        typeof item.sourceHeight === "number"
-    );
+    return parseSavedAreasJson(raw);
   } catch {
     return [];
   }
@@ -1068,7 +1123,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   saveCurrentAreaToLibrary: (name) => {
     const state = get();
-    if (!state.image || !state.selection) return null;
+    if (!state.image || state.areas.length === 0) return null;
     const oriented = getOrientedSize(
       state.image.width,
       state.image.height,
@@ -1078,10 +1133,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const entry: SavedArea = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       name: trimmedName,
-      x: state.selection.x,
-      y: state.selection.y,
-      width: state.selection.width,
-      height: state.selection.height,
+      areas: state.areas.map((a) => ({ ...a })),
       sourceWidth: oriented.width,
       sourceHeight: oriented.height,
     };

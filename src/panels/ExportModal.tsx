@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo, useRef } from "react";
-import { AlertTriangle, Download, Folder, X } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Folder,
+  X,
+} from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize, previewSanitizedFilename } from "../tools/rectangle/rectMath";
@@ -36,15 +43,43 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const setOutputName = useEditorStore((s) => s.setOutputName);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [previewIndex, setPreviewIndex] = useState(0);
+
+  const isMultiArea =
+    mode !== "batch" &&
+    (activeTool === "rectangle" || activeTool === "hand") &&
+    areas.length > 1;
+
+  useEffect(() => {
+    if (isOpen) {
+      setPreviewIndex(0);
+    }
+  }, [isOpen, areas.length]);
+
+  const safePreviewIndex =
+    areas.length > 0 ? Math.min(previewIndex, areas.length - 1) : 0;
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeExportModal();
+      if (e.key === "Escape") {
+        closeExportModal();
+        return;
+      }
+      if (!isMultiArea) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName.toLowerCase() === "input") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setPreviewIndex((i) => (i > 0 ? i - 1 : areas.length - 1));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setPreviewIndex((i) => (i + 1) % areas.length);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeExportModal, isOpen]);
+  }, [areas.length, closeExportModal, isMultiArea, isOpen]);
 
   const orientedSize = image
     ? getOrientedSize(image.width, image.height, rotation)
@@ -58,11 +93,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const cropRectForPreview = useMemo(() => {
     if (mode === "batch") return selection;
     if (activeTool === "trim") return trimPreviewBounds;
+    if (isMultiArea) return areas[safePreviewIndex] ?? null;
     if (activeTool === "rectangle" || activeTool === "hand") return selection;
     return null;
-  }, [activeTool, mode, selection, trimPreviewBounds]);
+  }, [activeTool, areas, isMultiArea, mode, safePreviewIndex, selection, trimPreviewBounds]);
 
-  // Draw crisp cropped preview on canvas (visual preview only; Rust does actual lossless export)
+  // Draw cropped preview on canvas (visual preview only; Rust does actual lossless export)
   useEffect(() => {
     if (!isOpen || !image || !orientedSize) return;
     const canvas = previewCanvasRef.current;
@@ -79,7 +115,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       canvas.width = boxW;
       canvas.height = boxH;
 
-      // Build transformed offscreen canvas matching Rust's rotate -> flipH -> flipV
       const off = document.createElement("canvas");
       off.width = orientedSize.width;
       off.height = orientedSize.height;
@@ -118,13 +153,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const dx = Math.floor((boxW - drawW) / 2);
       const dy = Math.floor((boxH - drawH) / 2);
 
-      // Checkerboard under transparency
       const cell = 8;
       for (let y = dy; y < dy + drawH; y += cell) {
         for (let x = dx; x < dx + drawW; x += cell) {
-          const even = ((Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2) === 0;
+          const even =
+            (Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2 === 0;
           ctx.fillStyle = even ? "#2c2c2c" : "#3a3a3a";
-          ctx.fillRect(x, y, Math.min(cell, dx + drawW - x), Math.min(cell, dy + drawH - y));
+          ctx.fillRect(
+            x,
+            y,
+            Math.min(cell, dx + drawW - x),
+            Math.min(cell, dy + drawH - y)
+          );
         }
       }
 
@@ -154,20 +194,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     outputName || image?.stem || "corte"
   );
 
-  const batchAnalysis = isBatch && selection
-    ? images.reduce(
-        (acc, img) => {
-          const size = getOrientedSize(img.width, img.height, rotation);
-          if (doesRectFitSize(selection, size)) acc.valid += 1;
-          else acc.skipped.push(img.fileName);
-          return acc;
-        },
-        { valid: 0, skipped: [] as string[] }
-      )
-    : null;
+  const batchAnalysis =
+    isBatch && selection
+      ? images.reduce(
+          (acc, img) => {
+            const size = getOrientedSize(img.width, img.height, rotation);
+            if (doesRectFitSize(selection, size)) acc.valid += 1;
+            else acc.skipped.push(img.fileName);
+            return acc;
+          },
+          { valid: 0, skipped: [] as string[] }
+        )
+      : null;
 
   const singleRectOutOfBounds =
     !isBatch &&
+    !isMultiArea &&
     (activeTool === "rectangle" || activeTool === "hand") &&
     selection &&
     orientedSize &&
@@ -181,6 +223,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   let title = "Exportar PNG";
   let summaryLine = "";
   let outputPreview = `${sanitizedBase}.png`;
+  let exportButtonLabel = "Exportar";
   let canConfirm = false;
 
   if (isBatch) {
@@ -188,16 +231,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     summaryLine = selection
       ? `Área ${selection.width} × ${selection.height} px em (${selection.x}, ${selection.y})`
       : "Sem seleção";
-    outputPreview = `${batchAnalysis?.valid ?? 0} arquivo(s) PNG com o nome de cada imagem`;
+    outputPreview = `${batchAnalysis?.valid ?? 0} arquivo(s) PNG`;
+    exportButtonLabel =
+      batchAnalysis && batchAnalysis.valid > 1
+        ? `Exportar ${batchAnalysis.valid}`
+        : "Exportar";
     canConfirm = Boolean(
       outputDir && selection && !isExporting && (batchAnalysis?.valid ?? 0) > 0
     );
   } else if (activeTool === "sprite") {
     title = "Exportar Sprite Sheet";
-    summaryLine = spritePreview && !spritePreview.error
-      ? `${effectiveSpriteFiles} arquivo(s), células ${spritePreview.cellWidth} × ${spritePreview.cellHeight} px`
-      : spritePreview?.error ?? "Grade inválida";
+    summaryLine =
+      spritePreview && !spritePreview.error
+        ? `${effectiveSpriteFiles} arquivo(s), células ${spritePreview.cellWidth} × ${spritePreview.cellHeight} px`
+        : spritePreview?.error ?? "Grade inválida";
     outputPreview = `${sanitizedBase}/${sanitizedBase}_001.png`;
+    exportButtonLabel =
+      effectiveSpriteFiles > 1 ? `Exportar ${effectiveSpriteFiles}` : "Exportar";
     canConfirm = Boolean(
       image &&
         outputDir &&
@@ -213,12 +263,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       : "Nenhum pixel visível";
     outputPreview = `${sanitizedBase}.png${trim.saveJson ? ` + ${sanitizedBase}_posicoes.json` : ""}`;
     canConfirm = Boolean(image && outputDir && !isExporting && trimPreviewBounds);
-  } else if (areas.length > 1) {
+  } else if (isMultiArea) {
+    const activePreviewArea = areas[safePreviewIndex];
+    const areaNum = safePreviewIndex + 1;
     title = `Exportar ${areas.length} recortes PNG`;
-    summaryLine = `${areas.length} áreas numeradas na imagem atual`;
-    outputPreview = `${sanitizedBase}_001.png ... ${sanitizedBase}_${String(
-      areas.length
-    ).padStart(3, "0")}.png`;
+    summaryLine = activePreviewArea
+      ? `Área ${areaNum}: ${activePreviewArea.width} × ${activePreviewArea.height} px (em ${activePreviewArea.x}, ${activePreviewArea.y})`
+      : "";
+    outputPreview = `${sanitizedBase}_${String(areaNum).padStart(3, "0")}.png`;
+    exportButtonLabel = `Exportar ${areas.length}`;
     canConfirm = Boolean(image && outputDir && !isExporting);
   } else {
     title = "Exportar Recorte PNG";
@@ -254,6 +307,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="modal-body">
           <div className="modal-preview-box">
             <canvas ref={previewCanvasRef} className="modal-preview-canvas" />
+
+            {isMultiArea && (
+              <div className="carousel-bar">
+                <button
+                  type="button"
+                  className="carousel-btn"
+                  onClick={() =>
+                    setPreviewIndex((i) => (i > 0 ? i - 1 : areas.length - 1))
+                  }
+                  title="Recorte anterior"
+                  aria-label="Recorte anterior"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <span className="carousel-counter">
+                  {safePreviewIndex + 1} de {areas.length}
+                </span>
+                <button
+                  type="button"
+                  className="carousel-btn"
+                  onClick={() => setPreviewIndex((i) => (i + 1) % areas.length)}
+                  title="Próximo recorte"
+                  aria-label="Próximo recorte"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+
             <div className="modal-preview-meta">
               <div className="modal-summary-line">{summaryLine}</div>
               <div className="modal-output-preview" title={outputPreview}>
@@ -288,7 +370,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             {!isBatch && (
               <div className="panel-field">
                 <label htmlFor="modal-output-name">
-                  {activeTool === "sprite" ? "Subpasta e prefixo" : "Nome do arquivo"}
+                  {activeTool === "sprite"
+                    ? "Subpasta e prefixo"
+                    : isMultiArea
+                      ? "Prefixo dos arquivos"
+                      : "Nome do arquivo"}
                 </label>
                 <input
                   id="modal-output-name"
@@ -317,19 +403,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
 
-            {activeTool === "sprite" && spritePreview && !spritePreview.error && !spritePreview.isExact && (
-              <div className="panel-alert is-warning">
-                <AlertTriangle size={13} />
-                <span>
-                  A imagem não divide exatamente (sobra {spritePreview.remainderX}×{spritePreview.remainderY} px).
-                </span>
-              </div>
-            )}
+            {activeTool === "sprite" &&
+              spritePreview &&
+              !spritePreview.error &&
+              !spritePreview.isExact && (
+                <div className="panel-alert is-warning">
+                  <AlertTriangle size={13} />
+                  <span>
+                    A imagem não divide exatamente (sobra {spritePreview.remainderX}×
+                    {spritePreview.remainderY} px).
+                  </span>
+                </div>
+              )}
           </div>
         </div>
 
         <div className="modal-footer">
-          <span className="modal-shortcut-hint">Ctrl+Shift+E exporta direto com as últimas opções</span>
+          <span className="modal-shortcut-hint">
+            Ctrl+Shift+E exporta direto com as últimas opções
+          </span>
           <div className="modal-footer-actions">
             <button
               type="button"
@@ -345,7 +437,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={onConfirmExport}
             >
               <Download size={14} />
-              <span>{isExporting ? "Exportando..." : "Exportar"}</span>
+              <span>{isExporting ? "Exportando..." : exportButtonLabel}</span>
             </button>
           </div>
         </div>
