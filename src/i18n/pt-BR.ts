@@ -377,6 +377,8 @@ export const ptBR = {
   "toast.noLastCrop": "Nenhum corte anterior para repetir",
   "toast.openImageFirst": "Abra uma imagem primeiro",
   "toast.pastedImage": "Imagem colada da área de transferência",
+  "toast.pastedImages": "{count} imagens coladas",
+  "toast.pastedPartial": "{opened} imagem(ns) colada(s), {failed} falhou(aram)",
   "toast.pasteErr": "Não foi possível colar imagem",
   "toast.copiedCrop": "Recorte copiado ({w}×{h} px)",
   "toast.copyErr": "Erro ao copiar recorte",

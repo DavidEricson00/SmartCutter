@@ -379,6 +379,8 @@ export const en: Record<TranslationKey, string> = {
   "toast.noLastCrop": "No previous crop to repeat",
   "toast.openImageFirst": "Open an image first",
   "toast.pastedImage": "Image pasted from clipboard",
+  "toast.pastedImages": "{count} images pasted",
+  "toast.pastedPartial": "{opened} image(s) pasted, {failed} failed",
   "toast.pasteErr": "Could not paste image",
   "toast.copiedCrop": "Crop copied ({w}×{h} px)",
   "toast.copyErr": "Error copying crop",

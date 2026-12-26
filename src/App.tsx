@@ -307,13 +307,40 @@ function App() {
 
   const handlePasteImage = useCallback(async () => {
     try {
-      const info = await invoke<ImageInfo>("paste_clipboard_image");
-      addImages([info]);
-      setToast({
-        kind: "success",
-        title: tr("toast.pastedImage"),
-        detail: `${info.width}×${info.height} px`,
-      });
+      const result = await invoke<{ opened: ImageInfo[]; failed: string[] }>(
+        "paste_clipboard_image"
+      );
+      if (result.opened.length > 0) {
+        addImages(result.opened);
+      }
+      if (result.failed.length > 0) {
+        const preview = result.failed.slice(0, 2).join(" | ");
+        const extra =
+          result.failed.length > 2 ? ` (+${result.failed.length - 2})` : "";
+        setToast({
+          kind: "warning",
+          title:
+            result.opened.length > 0
+              ? tr("toast.pastedPartial", {
+                  opened: result.opened.length,
+                  failed: result.failed.length,
+                })
+              : tr("toast.pasteErr"),
+          detail: `${preview}${extra}`,
+        });
+      } else if (result.opened.length === 1) {
+        const info = result.opened[0];
+        setToast({
+          kind: "success",
+          title: tr("toast.pastedImage"),
+          detail: `${info.width}×${info.height} px`,
+        });
+      } else if (result.opened.length > 1) {
+        setToast({
+          kind: "success",
+          title: tr("toast.pastedImages", { count: result.opened.length }),
+        });
+      }
     } catch (err) {
       setToast({
         kind: "warning",
@@ -1390,7 +1417,12 @@ function App() {
     const isInputFocused = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName.toLowerCase();
-      return tag === "input" || tag === "textarea" || tag === "select";
+      return (
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        target.isContentEditable
+      );
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
