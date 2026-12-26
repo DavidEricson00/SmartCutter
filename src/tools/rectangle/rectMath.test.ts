@@ -174,7 +174,7 @@ describe("rectangle tool math", () => {
     let s = useEditorStore.getState();
     expect(s.flipH).toBe(true);
     expect(s.flipV).toBe(false);
-    expect(s.selection).toEqual({ x: 70, y: 5, width: 20, height: 10 });
+    expect(s.selection).toMatchObject({ x: 70, y: 5, width: 20, height: 10 });
 
     // Rotate +90° CW -> flipH/flipV swap (flipH=false, flipV=true), selection rotates on 100x60
     useEditorStore.getState().rotateRight();
@@ -182,14 +182,14 @@ describe("rectangle tool math", () => {
     expect(s.rotation).toBe(90);
     expect(s.flipH).toBe(false);
     expect(s.flipV).toBe(true);
-    expect(s.selection).toEqual({ x: 45, y: 70, width: 10, height: 20 });
+    expect(s.selection).toMatchObject({ x: 45, y: 70, width: 10, height: 20 });
 
     // Flip V on 60x100 -> flipV toggles back to false, selection mirrors vertically on height=100
     useEditorStore.getState().flipVertical();
     s = useEditorStore.getState();
     expect(s.flipH).toBe(false);
     expect(s.flipV).toBe(false);
-    expect(s.selection).toEqual({ x: 45, y: 10, width: 10, height: 20 });
+    expect(s.selection).toMatchObject({ x: 45, y: 10, width: 10, height: 20 });
   });
 
   it("updates zoom correctly for fit, +/-, and 100% including small images", () => {
@@ -255,7 +255,7 @@ describe("rectangle tool math", () => {
     useEditorStore.getState().selectImageIndex(1);
     const s = useEditorStore.getState();
     expect(s.image?.fileName).toBe("img2.png");
-    expect(s.selection).toEqual({ x: 50, y: 50, width: 200, height: 200 });
+    expect(s.selection).toMatchObject({ x: 50, y: 50, width: 200, height: 200 });
     expect(doesRectFitSize(s.selection!, { width: 100, height: 100 })).toBe(false);
     expect(doesRectFitSize(s.selection!, { width: 500, height: 500 })).toBe(true);
 

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { scaleRectToSize } from "../tools/rectangle/rectMath";
+import { makeRectArea } from "../tools/selection/selectionModel";
 import {
   ImageInfo,
   parseSavedAreasJson,
@@ -39,10 +40,8 @@ describe("saved areas, multi-area sets, scaling, and repeat last crop", () => {
 
     const created = useEditorStore.getState().saveCurrentAreaToLibrary("Kit Sprites");
     expect(created).not.toBeNull();
-    expect(created?.areas).toEqual([
-      { x: 100, y: 200, width: 120, height: 80 },
-      { x: 500, y: 800, width: 200, height: 150 },
-    ]);
+    expect(created?.areas[0]).toMatchObject({ x: 100, y: 200, width: 120, height: 80 });
+    expect(created?.areas[1]).toMatchObject({ x: 500, y: 800, width: 200, height: 150 });
     expect(created?.sourceWidth).toBe(1000);
     expect(created?.sourceHeight).toBe(1000);
     expect(useEditorStore.getState().savedAreas).toHaveLength(1);
@@ -84,7 +83,7 @@ describe("saved areas, multi-area sets, scaling, and repeat last crop", () => {
 
     const parsed = parseSavedAreasJson(raw);
     expect(parsed).toHaveLength(2);
-    expect(parsed[0].areas).toEqual([{ x: 10, y: 20, width: 30, height: 40 }]);
+    expect(parsed[0].areas[0]).toMatchObject({ x: 10, y: 20, width: 30, height: 40 });
     expect(parsed[1].areas).toHaveLength(2);
   });
 
@@ -116,24 +115,24 @@ describe("saved areas, multi-area sets, scaling, and repeat last crop", () => {
     useEditorStore.getState().selectCropArea(0);
     useEditorStore.getState().setSelection({ x: 50, y: 60, width: 100, height: 80 });
     curr = useEditorStore.getState();
-    expect(curr.areas[0]).toEqual({ x: 50, y: 60, width: 100, height: 80 });
-    expect(curr.areas[1]).toEqual({ x: 34, y: 44, width: 100, height: 80 });
+    expect(curr.areas[0]).toMatchObject({ x: 50, y: 60, width: 100, height: 80 });
+    expect(curr.areas[1]).toMatchObject({ x: 34, y: 44, width: 100, height: 80 });
 
     useEditorStore.getState().removeActiveCropArea();
     curr = useEditorStore.getState();
     expect(curr.areas).toHaveLength(1);
     expect(curr.activeAreaIndex).toBe(0);
-    expect(curr.selection).toEqual({ x: 34, y: 44, width: 100, height: 80 });
+    expect(curr.selection).toMatchObject({ x: 34, y: 44, width: 100, height: 80 });
   });
 
   it("stores lastCropAction for Ctrl+R repeat", () => {
     useEditorStore.getState().setLastCropAction({
       kind: "rect",
-      areas: [{ x: 10, y: 10, width: 50, height: 50 }],
+      areas: [makeRectArea({ x: 10, y: 10, width: 50, height: 50 })],
     });
     expect(useEditorStore.getState().lastCropAction).toEqual({
       kind: "rect",
-      areas: [{ x: 10, y: 10, width: 50, height: 50 }],
+      areas: [makeRectArea({ x: 10, y: 10, width: 50, height: 50 })],
     });
   });
 });

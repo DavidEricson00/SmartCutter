@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize } from "../tools/rectangle/rectMath";
+import { makeRectArea } from "../tools/selection/selectionModel";
 
 interface MenuBarProps {
   onOpenImages: () => void;
@@ -30,9 +31,16 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const flipH = useEditorStore((s) => s.flipH);
   const flipV = useEditorStore((s) => s.flipV);
   const selection = useEditorStore((s) => s.selection);
+  const canUndo = useEditorStore((s) => s.canUndo);
+  const canRedo = useEditorStore((s) => s.canRedo);
   const keepArea = useEditorStore((s) => s.keepArea);
 
   const setSelection = useEditorStore((s) => s.setSelection);
+  const invertActiveSelection = useEditorStore((s) => s.invertActiveSelection);
+  const eraseActiveSelection = useEditorStore((s) => s.eraseActiveSelection);
+  const keepOnlyActiveSelection = useEditorStore((s) => s.keepOnlyActiveSelection);
+  const undo = useEditorStore((s) => s.undo);
+  const redo = useEditorStore((s) => s.redo);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
   const setSavedAreasModalOpen = useEditorStore((s) => s.setSavedAreasModalOpen);
   const rotateRight = useEditorStore((s) => s.rotateRight);
@@ -66,13 +74,15 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const selectFullImage = () => {
     if (!image) return;
     const size = getOrientedSize(image.width, image.height, rotation);
-    setSelection({ x: 0, y: 0, width: size.width, height: size.height });
+    setSelection(
+      makeRectArea({ x: 0, y: 0, width: size.width, height: size.height }),
+      true
+    );
   };
 
   return (
     <header ref={barRef} className="menu-bar" role="menubar" aria-label="Menu principal">
       <div className="menu-items">
-        {/* Arquivo */}
         <div className="menu-root">
           <button
             type="button"
@@ -139,7 +149,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           )}
         </div>
 
-        {/* Editar */}
         <div className="menu-root">
           <button
             type="button"
@@ -154,6 +163,25 @@ export const MenuBar: React.FC<MenuBarProps> = ({
               <button
                 type="button"
                 className="menu-action"
+                disabled={!canUndo}
+                onClick={() => runAndClose(undo)}
+              >
+                <span>Desfazer</span>
+                <span className="menu-shortcut">Ctrl+Z</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!canRedo}
+                onClick={() => runAndClose(redo)}
+              >
+                <span>Refazer</span>
+                <span className="menu-shortcut">Ctrl+Y</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
                 disabled={!image}
                 onClick={() => runAndClose(selectFullImage)}
               >
@@ -164,10 +192,37 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 type="button"
                 className="menu-action"
                 disabled={!selection}
-                onClick={() => runAndClose(() => setSelection(null))}
+                onClick={() => runAndClose(invertActiveSelection)}
+              >
+                <span>Inverter seleção</span>
+                <span className="menu-shortcut">Ctrl+Shift+I</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(() => setSelection(null, true))}
               >
                 <span>Limpar seleção</span>
                 <span className="menu-shortcut">Esc</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(eraseActiveSelection)}
+              >
+                <span>Remover seleção</span>
+                <span className="menu-shortcut">Delete</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!selection}
+                onClick={() => runAndClose(keepOnlyActiveSelection)}
+              >
+                <span>Manter só a seleção</span>
               </button>
               <div className="menu-sep" />
               <button
@@ -182,7 +237,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   <span>Manter área ao trocar imagem</span>
                 </span>
               </button>
-              <div className="menu-sep" />
               <button
                 type="button"
                 className="menu-action"
@@ -194,7 +248,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           )}
         </div>
 
-        {/* Imagem */}
         <div className="menu-root">
           <button
             type="button"
