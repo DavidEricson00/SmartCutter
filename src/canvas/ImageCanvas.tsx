@@ -9,6 +9,8 @@ import {
 } from "react-konva";
 import type Konva from "konva";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { useT } from "../i18n";
+import { TransparencyBg } from "../store/preferences";
 import {
   doesRectFitSize,
   isAnyModalOpen,
@@ -102,26 +104,42 @@ function isPointInsideRect(pt: Point, rect: Rect): boolean {
   );
 }
 
-function createCheckerboardPattern(): HTMLCanvasElement {
+function createCheckerboardPattern(bg: TransparencyBg): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 16;
   canvas.height = 16;
   const ctx = canvas.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = "#242424";
-    ctx.fillRect(0, 0, 16, 16);
-    ctx.fillStyle = "#313131";
-    ctx.fillRect(0, 0, 8, 8);
-    ctx.fillRect(8, 8, 8, 8);
+    if (bg === "black") {
+      ctx.fillStyle = "#111111";
+      ctx.fillRect(0, 0, 16, 16);
+    } else if (bg === "white") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, 16, 16);
+    } else if (bg === "checker-light") {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = "#d4d4d4";
+      ctx.fillRect(0, 0, 8, 8);
+      ctx.fillRect(8, 8, 8, 8);
+    } else {
+      ctx.fillStyle = "#242424";
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = "#313131";
+      ctx.fillRect(0, 0, 8, 8);
+      ctx.fillRect(8, 8, 8, 8);
+    }
   }
   return canvas;
 }
 
 export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) => {
+  const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
 
   const image = useEditorStore((s) => s.image);
+  const transparencyBg = useEditorStore((s) => s.preferences.transparencyBg);
   const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
@@ -159,7 +177,10 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
     liveZoomRef.current = zoom;
   }, [stagePos, zoom]);
 
-  const checkerPattern = useMemo(() => createCheckerboardPattern(), []);
+  const checkerPattern = useMemo(
+    () => createCheckerboardPattern(transparencyBg),
+    [transparencyBg]
+  );
 
   // Measure container dynamically and keep fit accurate when viewport changes right after opening/switching image
   const pendingFitRef = useRef(false);
@@ -180,7 +201,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       setViewportSize({ width: nextW, height: nextH });
       if (pendingFitRef.current && useEditorStore.getState().image) {
         pendingFitRef.current = false;
-        useEditorStore.getState().fitToScreen();
+        const st = useEditorStore.getState();
+        if (st.preferences.openZoomMode === "100") st.zoomTo100();
+        else st.fitToScreen();
       }
     };
     const rect = el.getBoundingClientRect();
@@ -612,14 +635,14 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       {!image && (
         <div className="empty-state">
           <div className="empty-content">
-            <h2>Nenhuma imagem aberta</h2>
-            <p>Arraste uma ou mais imagens para cá ou clique abaixo para abrir.</p>
+            <h2>{t("canvas.emptyTitle")}</h2>
+            <p>{t("canvas.emptyDesc")}</p>
             <button
               type="button"
               className="btn-export-primary btn-empty-open"
               onClick={onOpenImageDialog}
             >
-              Abrir imagem (Ctrl+O)
+              {t("canvas.emptyOpen")}
             </button>
             <span className="empty-formats">PNG, JPEG, WebP, BMP, TIFF, GIF</span>
           </div>
@@ -627,7 +650,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       )}
 
       {image && imageLoading && (
-        <div className="loading-badge">Carregando imagem...</div>
+        <div className="loading-badge">{t("canvas.loading")}</div>
       )}
 
       {image && orientedSize && placement && flipGroup && (

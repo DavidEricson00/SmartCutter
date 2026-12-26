@@ -1,10 +1,83 @@
 pub mod naming;
 
-use image::{DynamicImage, ImageFormat, ImageReader, RgbaImage};
+use image::codecs::jpeg::JpegEncoder;
+use image::codecs::webp::WebPEncoder;
+use image::{ColorType, DynamicImage, ImageFormat, ImageReader, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
-use std::fs;
-use std::io::Cursor;
+use std::fs::{self, File};
+use std::io::{BufWriter, Cursor};
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OutputFormat {
+    #[default]
+    Png,
+    Webp,
+    Jpeg,
+}
+
+impl OutputFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            OutputFormat::Png => "png",
+            OutputFormat::Webp => "webp",
+            OutputFormat::Jpeg => "jpg",
+        }
+    }
+}
+
+pub fn default_jpeg_quality() -> u8 {
+    90
+}
+
+pub fn save_image_in_format(
+    img: &DynamicImage,
+    out_path: &Path,
+    format: OutputFormat,
+    jpeg_quality: u8,
+) -> Result<(), String> {
+    match format {
+        OutputFormat::Png => img
+            .save_with_format(out_path, ImageFormat::Png)
+            .map_err(|e| format!("Erro ao salvar PNG: {e}")),
+        OutputFormat::Webp => {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let file = File::create(out_path)
+                .map_err(|e| format!("Erro ao criar arquivo WebP: {e}"))?;
+            let writer = BufWriter::new(file);
+            let encoder = WebPEncoder::new_lossless(writer);
+            encoder
+                .encode(&rgba, w, h, ColorType::Rgba8.into())
+                .map_err(|e| format!("Erro ao salvar WebP sem perdas: {e}"))
+        }
+        OutputFormat::Jpeg => {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let mut rgb = RgbImage::new(w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    let p = rgba.get_pixel(x, y);
+                    let a = p[3] as u32;
+                    let inv = 255 - a;
+                    let r = ((p[0] as u32 * a + 255 * inv + 127) / 255) as u8;
+                    let g = ((p[1] as u32 * a + 255 * inv + 127) / 255) as u8;
+                    let b = ((p[2] as u32 * a + 255 * inv + 127) / 255) as u8;
+                    rgb.put_pixel(x, y, Rgb([r, g, b]));
+                }
+            }
+            let file = File::create(out_path)
+                .map_err(|e| format!("Erro ao criar arquivo JPEG: {e}"))?;
+            let mut writer = BufWriter::new(file);
+            let quality = jpeg_quality.clamp(1, 100);
+            let mut encoder = JpegEncoder::new_with_quality(&mut writer, quality);
+            encoder
+                .encode(&rgb, w, h, ColorType::Rgb8.into())
+                .map_err(|e| format!("Erro ao salvar JPEG: {e}"))
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +94,12 @@ pub struct CropRecipe {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub output_format: OutputFormat,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    #[serde(default)]
+    pub name_pattern: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +233,12 @@ pub struct MultiCropRecipe {
     #[serde(default)]
     pub flip_v: bool,
     pub areas: Vec<CropArea>,
+    #[serde(default)]
+    pub output_format: OutputFormat,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    #[serde(default)]
+    pub name_pattern: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -192,6 +277,12 @@ pub struct BatchItemsRecipe {
     pub flip_h: bool,
     #[serde(default)]
     pub flip_v: bool,
+    #[serde(default)]
+    pub output_format: OutputFormat,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    #[serde(default)]
+    pub name_pattern: Option<String>,
 }
 
 fn is_supported_rect_entry(entry: &RawAreaEntry) -> bool {
@@ -479,11 +570,23 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
                 continue;
             }
         };
-        let base_name = format!("{sanitized_base}_{num:03}");
-        let out_path = naming::resolve_unique_path(output_dir, &base_name, "png", Some(source_path));
-        cropped
-            .save_with_format(&out_path, ImageFormat::Png)
-            .map_err(|e| format!("Erro ao salvar PNG da área #{num}: {e}"))?;
+        let base_name = naming::render_name_template(
+            recipe.name_pattern.as_deref(),
+            &sanitized_base,
+            Some(num as u32),
+            None,
+            None,
+            cropped.width(),
+            cropped.height(),
+        );
+        let out_path = naming::resolve_unique_path(
+            output_dir,
+            &base_name,
+            recipe.output_format.extension(),
+            Some(source_path),
+        );
+        save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)
+            .map_err(|e| format!("Área #{num}: {e}"))?;
         exported_files.push(out_path.to_string_lossy().to_string());
     }
 
@@ -590,16 +693,31 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("corte");
-        let base_name = match item.area_index {
-            Some(idx) => format!("{stem}_{idx:03}"),
-            None => stem.to_string(),
-        };
-        let out_path = naming::resolve_unique_path(output_dir, &base_name, "png", Some(src_path));
-        if let Err(e) = cropped.save_with_format(&out_path, ImageFormat::Png) {
+        let base_name = naming::render_name_template(
+            recipe.name_pattern.as_deref(),
+            stem,
+            item.area_index,
+            None,
+            None,
+            cropped.width(),
+            cropped.height(),
+        );
+        let out_path = naming::resolve_unique_path(
+            output_dir,
+            &base_name,
+            recipe.output_format.extension(),
+            Some(src_path),
+        );
+        if let Err(e) = save_image_in_format(
+            &cropped,
+            &out_path,
+            recipe.output_format,
+            recipe.jpeg_quality,
+        ) {
             skipped.push(BatchCropSkipped {
                 source_path: item.source_path.clone(),
                 file_name,
-                reason: format!("Erro ao salvar PNG: {e}"),
+                reason: e,
             });
             continue;
         }
@@ -713,11 +831,23 @@ pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> 
         .filter(|s| !s.is_empty())
         .unwrap_or(default_stem);
 
-    let out_path = naming::resolve_unique_path(output_dir, requested_name, "png", Some(source_path));
+    let rendered_name = naming::render_name_template(
+        recipe.name_pattern.as_deref(),
+        requested_name,
+        None,
+        None,
+        None,
+        cropped.width(),
+        cropped.height(),
+    );
+    let out_path = naming::resolve_unique_path(
+        output_dir,
+        &rendered_name,
+        recipe.output_format.extension(),
+        Some(source_path),
+    );
 
-    cropped
-        .save_with_format(&out_path, ImageFormat::Png)
-        .map_err(|e| format!("Erro ao salvar PNG: {e}"))?;
+    save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)?;
 
     let file_name = out_path
         .file_name()
@@ -784,6 +914,9 @@ mod tests {
             y: 4,
             width: 12,
             height: 10,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
 
         let result = crop_and_export_png(&recipe).unwrap();
@@ -835,6 +968,9 @@ mod tests {
                 y: 1,
                 width: 4,
                 height: 4,
+                output_format: OutputFormat::Png,
+                jpeg_quality: 90,
+                name_pattern: None,
             };
             let res = crop_and_export_png(&recipe).unwrap();
             let exported = image::open(&res.output_path).unwrap().to_rgba8();
@@ -868,6 +1004,9 @@ mod tests {
             y: 0,
             width: 8,
             height: 8,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
         let res1 = crop_and_export_png(&recipe1).unwrap();
         assert_eq!(res1.file_name, "sprite_001.png");
@@ -903,6 +1042,9 @@ mod tests {
             y: 0,
             width: 5,
             height: 4,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
         assert!(crop_and_export_png(&bad_bounds).is_err());
 
@@ -961,6 +1103,9 @@ mod tests {
                 y: 1,
                 width: 5,
                 height: 4,
+                output_format: OutputFormat::Png,
+                jpeg_quality: 90,
+                name_pattern: None,
             };
             let res = crop_and_export_png(&recipe).unwrap();
             let exported = image::open(&res.output_path).unwrap().to_rgba8();
@@ -1103,6 +1248,9 @@ mod tests {
                 plain_area(12, 8, 14, 12),
                 plain_area(25, 20, 10, 15),
             ],
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
 
         let first = export_multi_crop_png(&recipe).unwrap();
@@ -1145,6 +1293,9 @@ mod tests {
             rotation: 0,
             flip_h: false,
             flip_v: false,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
             items: vec![
                 BatchCropItem {
                     source_path: valid1.to_string_lossy().to_string(),
@@ -1212,6 +1363,9 @@ mod tests {
             rotation: 90,
             flip_h: true,
             flip_v: false,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
             items: vec![
                 BatchCropItem {
                     source_path: img_a_path.to_string_lossy().to_string(),
@@ -1272,9 +1426,61 @@ mod tests {
             y: 0,
             width: 8,
             height: 8,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
 
         let err = crop_and_export_png(&recipe).unwrap_err();
         assert!(err.contains("Pasta de destino inválida"));
+    }
+
+    #[test]
+    fn exports_lossless_webp_and_jpeg_with_quality_and_name_pattern() {
+        let dir = tempdir().unwrap();
+        let src_path = dir.path().join("heroi.png");
+        let out_dir = dir.path().join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+
+        let original = make_pattern_image(20, 16);
+        original.save(&src_path).unwrap();
+
+        // 1) Lossless WebP with custom name pattern
+        let webp_recipe = CropRecipe {
+            source_path: src_path.to_string_lossy().to_string(),
+            output_dir: out_dir.to_string_lossy().to_string(),
+            output_name: Some("Herói".to_string()),
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            x: 2,
+            y: 2,
+            width: 10,
+            height: 8,
+            output_format: OutputFormat::Webp,
+            jpeg_quality: 90,
+            name_pattern: Some("{nome}_{largura}x{altura}".to_string()),
+        };
+        let webp_res = crop_and_export_png(&webp_recipe).unwrap();
+        assert_eq!(webp_res.file_name, "Heroi_10x8.webp");
+        let webp_img = image::open(&webp_res.output_path).unwrap().to_rgba8();
+        assert_eq!(webp_img.dimensions(), (10, 8));
+        for y in 0..8 {
+            for x in 0..10 {
+                assert_eq!(webp_img.get_pixel(x, y), original.get_pixel(x + 2, y + 2));
+            }
+        }
+
+        // 2) JPEG with quality
+        let jpg_recipe = CropRecipe {
+            output_format: OutputFormat::Jpeg,
+            jpeg_quality: 85,
+            name_pattern: Some("{nome}_foto".to_string()),
+            ..webp_recipe
+        };
+        let jpg_res = crop_and_export_png(&jpg_recipe).unwrap();
+        assert_eq!(jpg_res.file_name, "Heroi_foto.jpg");
+        let jpg_img = image::open(&jpg_res.output_path).unwrap().to_rgba8();
+        assert_eq!(jpg_img.dimensions(), (10, 8));
     }
 }

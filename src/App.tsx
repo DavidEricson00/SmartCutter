@@ -5,15 +5,23 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { X } from "lucide-react";
 import { ImageCanvas } from "./canvas/ImageCanvas";
+import { translate, TranslationKey } from "./i18n";
 import { ConfirmCloseModal } from "./panels/ConfirmCloseModal";
 import { ExportModal } from "./panels/ExportModal";
 import { MenuBar } from "./panels/MenuBar";
+import { PreferencesModal } from "./panels/PreferencesModal";
 import { SavedAreasModal } from "./panels/SavedAreasModal";
+import { ShortcutsModal } from "./panels/ShortcutsModal";
 import { SizeMismatchModal } from "./panels/SizeMismatchModal";
 import { StatusBar } from "./panels/StatusBar";
 import { ThumbnailStrip } from "./panels/ThumbnailStrip";
 import { ToolOptionsBar } from "./panels/ToolOptionsBar";
 import { ToolRail } from "./panels/ToolRail";
+import {
+  resolveEffectiveOutputDir,
+  resolveLanguage,
+  resolveTheme,
+} from "./store/preferences";
 import {
   doesRectFitSize,
   ExportResult,
@@ -74,6 +82,11 @@ interface LoadedAreaJson {
   ignoredUnsupportedCount: number;
 }
 
+function tr(key: TranslationKey, vars?: Record<string, string | number>): string {
+  const lang = resolveLanguage(useEditorStore.getState().preferences.language);
+  return translate(lang, key, vars);
+}
+
 function App() {
   const image = useEditorStore((s) => s.image);
   const images = useEditorStore((s) => s.images);
@@ -84,11 +97,14 @@ function App() {
   const sprite = useEditorStore((s) => s.sprite);
   const alphaThreshold = useEditorStore((s) => s.trim.alphaThreshold);
   const trimMargin = useEditorStore((s) => s.trim.margin);
+  const preferences = useEditorStore((s) => s.preferences);
   const toast = useEditorStore((s) => s.toast);
 
   const setToolRailWidth = useEditorStore((s) => s.setToolRailWidth);
   const setThumbStripHeight = useEditorStore((s) => s.setThumbStripHeight);
-
+  const setPreferences = useEditorStore((s) => s.setPreferences);
+  const setPreferencesModalOpen = useEditorStore((s) => s.setPreferencesModalOpen);
+  const setShortcutsModalOpen = useEditorStore((s) => s.setShortcutsModalOpen);
   const addImages = useEditorStore((s) => s.addImages);
   const requestCloseApp = useEditorStore((s) => s.requestCloseApp);
   const beginExportForCloseQueue = useEditorStore(
@@ -120,6 +136,35 @@ function App() {
   const allowWindowCloseRef = useRef(false);
   const workspaceRef = useRef<HTMLElement>(null);
   const stageColumnRef = useRef<HTMLDivElement>(null);
+
+  // Sync theme (System / Dark / Light) live with OS preference
+  useEffect(() => {
+    const applyTheme = (systemDark?: boolean) => {
+      const resolved = resolveTheme(preferences.theme, systemDark);
+      document.documentElement.dataset.theme = resolved;
+    };
+
+    applyTheme();
+    if (preferences.theme !== "system" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => applyTheme(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [preferences.theme]);
+
+  // Sync UI scale and document lang
+  useEffect(() => {
+    document.documentElement.style.setProperty(
+      "--ui-scale",
+      String(preferences.uiScale / 100)
+    );
+  }, [preferences.uiScale]);
+
+  useEffect(() => {
+    document.documentElement.lang = resolveLanguage(preferences.language);
+  }, [preferences.language]);
 
   const handleRailSplitterPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -181,7 +226,7 @@ function App() {
       allowWindowCloseRef.current = false;
       setToast({
         kind: "error",
-        title: "Não foi possível fechar a janela",
+        title: tr("toast.cantCloseWindow"),
         detail: String(err),
       });
     }
@@ -196,7 +241,7 @@ function App() {
     return () => window.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
-  // Auto-dismiss success toasts after 4.5s
+  // Auto-dismiss non-error toasts after 4.5s
   useEffect(() => {
     if (!toast || toast.kind === "error") return;
     const timer = window.setTimeout(() => {
@@ -229,8 +274,8 @@ function App() {
           kind: loaded.length > 0 ? "warning" : "error",
           title:
             errors.length === 1
-              ? "Não foi possível abrir 1 arquivo"
-              : `Não foi possível abrir ${errors.length} arquivos`,
+              ? tr("toast.cantOpenOne")
+              : tr("toast.cantOpenMany", { count: errors.length }),
           detail: errors.join("; "),
         });
       }
@@ -242,7 +287,7 @@ function App() {
     try {
       const selected = await open({
         multiple: true,
-        filters: [{ name: "Imagens", extensions: IMAGE_EXTENSIONS }],
+        filters: [{ name: "Images", extensions: IMAGE_EXTENSIONS }],
       });
       if (Array.isArray(selected) && selected.length > 0) {
         await openImagePaths(selected);
@@ -252,7 +297,7 @@ function App() {
     } catch (err) {
       setToast({
         kind: "error",
-        title: "Erro ao abrir seletor de arquivos",
+        title: tr("toast.fileDialogErr"),
         detail: String(err),
       });
     }
@@ -265,23 +310,31 @@ function App() {
         multiple: false,
       });
       if (typeof selected === "string" && selected.length > 0) {
-        setOutputDir(selected);
+        const mode = useEditorStore.getState().preferences.outputDirMode;
+        if (mode === "fixed") {
+          setPreferences({ fixedOutputDir: selected });
+        } else {
+          setOutputDir(selected);
+          if (mode === "same-as-image") {
+            setPreferences({ outputDirMode: "last" });
+          }
+        }
       }
     } catch (err) {
       setToast({
         kind: "error",
-        title: "Erro ao selecionar pasta",
+        title: tr("toast.folderDialogErr"),
         detail: String(err),
       });
     }
-  }, [setOutputDir, setToast]);
+  }, [setOutputDir, setPreferences, setToast]);
 
   const handleSaveAreaJson = useCallback(async () => {
     const state = useEditorStore.getState();
     if (!state.image || state.areas.length === 0) {
       setToast({
         kind: "warning",
-        title: "Nenhuma seleção para salvar",
+        title: tr("toast.noSelectionToSave"),
       });
       return;
     }
@@ -306,16 +359,16 @@ function App() {
       });
       setToast({
         kind: "success",
-        title: "Área salva em JSON",
+        title: tr("toast.areaSavedJson"),
         detail:
           state.areas.length === 1
-            ? `${state.areas[0].width}×${state.areas[0].height} em (${state.areas[0].x}, ${state.areas[0].y})`
-            : `${state.areas.length} áreas salvas`,
+            ? `${state.areas[0].width}×${state.areas[0].height} (${state.areas[0].x}, ${state.areas[0].y})`
+            : tr("toast.nAreasSaved", { count: state.areas.length }),
       });
     } catch (err) {
       setToast({
         kind: "error",
-        title: "Erro ao salvar área",
+        title: tr("toast.saveAreaErr"),
         detail: String(err),
       });
     }
@@ -346,48 +399,71 @@ function App() {
           oriented.width !== loaded.sourceWidth ||
           oriented.height !== loaded.sourceHeight
         ) {
-          setSizeMismatchPrompt({
-            area: {
-              areas: loaded.areas,
-              sourceWidth: loaded.sourceWidth,
-              sourceHeight: loaded.sourceHeight,
-            },
-            mode: "single",
-            targetPaths: [state.image.path],
-            resolvedItems: [],
-          });
-          if (loaded.ignoredUnsupportedCount > 0) {
-            setToast({
-              kind: "warning",
-              title: "Algumas áreas com formas removidas foram ignoradas",
-              detail: `${loaded.ignoredUnsupportedCount} área(s) incompatível(is) descartada(s).`,
+          const policy = state.preferences.sizeMismatchPolicy;
+          if (policy === "keep") {
+            setAreas(loaded.areas, 0);
+          } else if (policy === "scale") {
+            setAreas(
+              loaded.areas.map((a) =>
+                scaleRectToSize(
+                  a,
+                  { width: loaded.sourceWidth, height: loaded.sourceHeight },
+                  oriented
+                )
+              ),
+              0
+            );
+          } else {
+            setSizeMismatchPrompt({
+              area: {
+                areas: loaded.areas,
+                sourceWidth: loaded.sourceWidth,
+                sourceHeight: loaded.sourceHeight,
+              },
+              mode: "single",
+              targetPaths: [state.image.path],
+              resolvedItems: [],
             });
+            if (loaded.ignoredUnsupportedCount > 0) {
+              setToast({
+                kind: "warning",
+                title: tr("toast.someRemovedIgnored"),
+                detail: tr("toast.removedShapesIgnored", {
+                  count: loaded.ignoredUnsupportedCount,
+                }),
+              });
+            }
+            return;
           }
-          return;
+        } else {
+          setAreas(loaded.areas, 0);
         }
+      } else {
+        setAreas(loaded.areas, 0);
       }
 
-      setAreas(loaded.areas, 0);
       if (loaded.ignoredUnsupportedCount > 0) {
         setToast({
           kind: "warning",
-          title: "Área carregada com ressalvas",
-          detail: `${loaded.ignoredUnsupportedCount} área(s) com formas removidas foram ignoradas.`,
+          title: tr("toast.areaLoadedWarnings"),
+          detail: tr("toast.removedShapesIgnored", {
+            count: loaded.ignoredUnsupportedCount,
+          }),
         });
       } else {
         setToast({
           kind: "success",
-          title: "Área carregada",
+          title: tr("toast.areaLoaded"),
           detail:
             loaded.areas.length === 1
-              ? `${loaded.areas[0].width}×${loaded.areas[0].height} em (${loaded.areas[0].x}, ${loaded.areas[0].y})`
-              : `${loaded.areas.length} áreas carregadas`,
+              ? `${loaded.areas[0].width}×${loaded.areas[0].height} (${loaded.areas[0].x}, ${loaded.areas[0].y})`
+              : tr("toast.nAreasLoaded", { count: loaded.areas.length }),
         });
       }
     } catch (err) {
       setToast({
         kind: "error",
-        title: "Erro ao carregar área JSON",
+        title: tr("toast.loadAreaErr"),
         detail: String(err),
       });
     }
@@ -423,7 +499,7 @@ function App() {
           setTrimPreviewLoading(false);
           setToast({
             kind: "error",
-            title: "Erro ao calcular menor área",
+            title: tr("toast.trimErr"),
             detail: String(err),
           });
         }
@@ -513,19 +589,46 @@ function App() {
     sprite.spacing,
   ]);
 
+  const maybeOpenExportFolder = useCallback(async (folderPath: string) => {
+    if (!useEditorStore.getState().preferences.openFolderAfterExport) return;
+    try {
+      await invoke("open_folder", { path: folderPath });
+    } catch {
+      // Ignore outside Tauri or if OS opener fails
+    }
+  }, []);
+
   const executeExport = useCallback(
     async (modeOverride?: "active" | "batch") => {
       const state = useEditorStore.getState();
       const mode = modeOverride ?? state.exportModalMode;
+      const prefs = state.preferences;
+      const effectiveDir = resolveEffectiveOutputDir(
+        prefs,
+        state.outputDir,
+        state.image?.path
+      );
 
-      if (!state.outputDir) {
+      if (!effectiveDir) {
         openExportModal(mode);
         setToast({
           kind: "warning",
-          title: "Escolha uma pasta de destino para exportar",
+          title: tr("toast.pickOutputDirFirst"),
         });
         return;
       }
+
+      const formatArgs = {
+        outputFormat: prefs.outputFormat,
+        jpegQuality: prefs.jpegQuality,
+        namePattern: prefs.namePattern.trim() || null,
+      };
+      const formatLabel =
+        prefs.outputFormat === "webp"
+          ? "WebP"
+          : prefs.outputFormat === "jpeg"
+            ? `JPEG (${prefs.jpegQuality}%)`
+            : "PNG";
 
       try {
         setExporting(true);
@@ -534,16 +637,17 @@ function App() {
           if (!state.selection || state.images.length === 0) {
             setToast({
               kind: "warning",
-              title: "Desenhe uma seleção antes de exportar em todas",
+              title: tr("toast.drawBeforeBatch"),
             });
             return;
           }
           const res = await invoke<BatchCropResult>("export_batch_items_png", {
             recipe: {
-              outputDir: state.outputDir,
+              outputDir: effectiveDir,
               rotation: 0,
               flipH: false,
               flipV: false,
+              ...formatArgs,
               items: state.images.map((i) => {
                 const doc = state.docStates[i.path];
                 return {
@@ -570,15 +674,24 @@ function App() {
           if (res.skipped.length > 0) {
             setToast({
               kind: "warning",
-              title: `${res.exportedFiles.length} exportada(s), ${res.skipped.length} ignorada(s)`,
+              title: tr("toast.batchPartial", {
+                exported: res.exportedFiles.length,
+                skipped: res.skipped.length,
+              }),
               detail: res.skipped.map((s) => `${s.fileName}: ${s.reason}`).join("; "),
             });
           } else {
             setToast({
               kind: "success",
-              title: `${res.exportedFiles.length} imagens exportadas`,
-              detail: `Área ${state.selection.width}×${state.selection.height} px aplicada em todas`,
+              title: tr("toast.batchSuccess", { count: res.exportedFiles.length }),
+              detail: tr("toast.batchSuccessDetail", {
+                w: state.selection.width,
+                h: state.selection.height,
+              }),
             });
+          }
+          if (res.exportedFiles.length > 0) {
+            await maybeOpenExportFolder(effectiveDir);
           }
           return;
         }
@@ -588,7 +701,7 @@ function App() {
           const res = await invoke<SpriteExportResult>("export_sprite_sheet", {
             recipe: {
               sourcePath: state.image.path,
-              outputDir: state.outputDir,
+              outputDir: effectiveDir,
               outputName: state.outputName.trim() || state.image.stem,
               rotation: state.rotation,
               flipH: state.flipH,
@@ -603,6 +716,7 @@ function App() {
               offsetX: state.sprite.offsetX,
               offsetY: state.sprite.offsetY,
               skipEmpty: state.sprite.skipEmpty,
+              ...formatArgs,
             },
           });
           const folderName =
@@ -612,11 +726,23 @@ function App() {
           closeExportModal();
           setToast({
             kind: "success",
-            title: `${res.exportedCount} sprites salvos em ${folderName}/`,
-            detail: `${res.cellWidth}×${res.cellHeight} px${
-              res.skippedCount > 0 ? `, ${res.skippedCount} vazias ignoradas` : ""
-            }`,
+            title: tr("toast.spritesSaved", {
+              count: res.exportedCount,
+              folder: folderName,
+            }),
+            detail:
+              res.skippedCount > 0
+                ? tr("toast.spritesDetailSkipped", {
+                    w: res.cellWidth,
+                    h: res.cellHeight,
+                    skipped: res.skippedCount,
+                  })
+                : tr("toast.spritesDetail", {
+                    w: res.cellWidth,
+                    h: res.cellHeight,
+                  }),
           });
+          await maybeOpenExportFolder(res.outputSubfolder);
           if (state.closeQueue?.awaitingExport) {
             if (completeExportForCloseQueue() === "close-app") {
               await destroyWindowNow();
@@ -630,7 +756,7 @@ function App() {
           const res = await invoke<TrimExportResult>("export_trim_png", {
             recipe: {
               sourcePath: state.image.path,
-              outputDir: state.outputDir,
+              outputDir: effectiveDir,
               outputName: state.outputName.trim() || state.image.stem,
               rotation: state.rotation,
               flipH: state.flipH,
@@ -638,6 +764,7 @@ function App() {
               alphaThreshold: state.trim.alphaThreshold,
               margin: state.trim.margin,
               saveJson: state.trim.saveJson,
+              ...formatArgs,
             },
           });
           markExported([state.image.path]);
@@ -645,11 +772,13 @@ function App() {
           closeExportModal();
           setToast({
             kind: "success",
-            title: `Exportado: ${res.fileName}`,
-            detail: `Menor área ${res.bounds.width}×${res.bounds.height} px${
-              res.jsonPath ? " + JSON" : ""
-            }`,
+            title: tr("toast.exportedFile", { file: res.fileName }),
+            detail: `${tr("toast.trimDetail", {
+              w: res.bounds.width,
+              h: res.bounds.height,
+            })}${res.jsonPath ? " + JSON" : ""}`,
           });
+          await maybeOpenExportFolder(effectiveDir);
           if (state.closeQueue?.awaitingExport) {
             if (completeExportForCloseQueue() === "close-app") {
               await destroyWindowNow();
@@ -663,12 +792,13 @@ function App() {
           const res = await invoke<MultiCropResult>("export_multi_crop_png", {
             recipe: {
               sourcePath: state.image.path,
-              outputDir: state.outputDir,
+              outputDir: effectiveDir,
               outputName: state.outputName.trim() || state.image.stem,
               rotation: state.rotation,
               flipH: state.flipH,
               flipV: state.flipV,
               areas: state.areas,
+              ...formatArgs,
             },
           });
           markExported([state.image.path]);
@@ -680,15 +810,21 @@ function App() {
           if (res.skipped.length > 0) {
             setToast({
               kind: "warning",
-              title: `${res.exportedFiles.length} recortes exportados, ${res.skipped.length} ignorados`,
+              title: tr("toast.multiPartial", {
+                exported: res.exportedFiles.length,
+                skipped: res.skipped.length,
+              }),
               detail: res.skipped.join("; "),
             });
           } else {
             setToast({
               kind: "success",
-              title: `${res.exportedFiles.length} recortes exportados`,
-              detail: "PNG sem perda",
+              title: tr("toast.multiSuccess", { count: res.exportedFiles.length }),
+              detail: formatLabel,
             });
+          }
+          if (res.exportedFiles.length > 0) {
+            await maybeOpenExportFolder(effectiveDir);
           }
           if (state.closeQueue?.awaitingExport) {
             if (completeExportForCloseQueue() === "close-app") {
@@ -702,7 +838,7 @@ function App() {
         if (!state.image || !state.selection) {
           setToast({
             kind: "warning",
-            title: "Desenhe uma seleção antes de exportar",
+            title: tr("export.drawSelectionFirst"),
           });
           return;
         }
@@ -714,15 +850,22 @@ function App() {
         if (!doesRectFitSize(state.selection, oriented)) {
           setToast({
             kind: "warning",
-            title: "Área fora dos limites da imagem",
-            detail: `Imagem ${oriented.width}×${oriented.height}, área ${state.selection.width}×${state.selection.height} em (${state.selection.x}, ${state.selection.y})`,
+            title: tr("toast.outOfBoundsTitle"),
+            detail: tr("toast.outOfBoundsDetail", {
+              iw: oriented.width,
+              ih: oriented.height,
+              aw: state.selection.width,
+              ah: state.selection.height,
+              ax: state.selection.x,
+              ay: state.selection.y,
+            }),
           });
           return;
         }
         const res = await invoke<ExportResult>("export_crop_png", {
           recipe: {
             sourcePath: state.image.path,
-            outputDir: state.outputDir,
+            outputDir: effectiveDir,
             outputName: state.outputName.trim() || state.image.stem,
             rotation: state.rotation,
             flipH: state.flipH,
@@ -731,6 +874,7 @@ function App() {
             y: state.selection.y,
             width: state.selection.width,
             height: state.selection.height,
+            ...formatArgs,
           },
         });
         markExported([state.image.path]);
@@ -741,9 +885,14 @@ function App() {
         closeExportModal();
         setToast({
           kind: "success",
-          title: `Exportado: ${res.fileName}`,
-          detail: `${res.width}×${res.height} px, PNG sem perda`,
+          title: tr("toast.exportedFile", { file: res.fileName }),
+          detail: tr("toast.singleDetail", {
+            w: res.width,
+            h: res.height,
+            format: formatLabel,
+          }),
         });
+        await maybeOpenExportFolder(effectiveDir);
         if (state.closeQueue?.awaitingExport) {
           if (completeExportForCloseQueue() === "close-app") {
             await destroyWindowNow();
@@ -752,7 +901,7 @@ function App() {
       } catch (err) {
         setToast({
           kind: "error",
-          title: "Erro ao exportar",
+          title: tr("toast.exportErr"),
           detail: String(err),
         });
       } finally {
@@ -764,6 +913,7 @@ function App() {
       completeExportForCloseQueue,
       destroyWindowNow,
       markExported,
+      maybeOpenExportFolder,
       openExportModal,
       setExporting,
       setLastCropAction,
@@ -774,10 +924,16 @@ function App() {
   const exportBatchItems = useCallback(
     async (items: Array<{ sourcePath: string; area: Rect; areaIndex?: number }>) => {
       const state = useEditorStore.getState();
-      if (!state.outputDir) {
+      const prefs = state.preferences;
+      const effectiveDir = resolveEffectiveOutputDir(
+        prefs,
+        state.outputDir,
+        state.image?.path
+      );
+      if (!effectiveDir) {
         setToast({
           kind: "warning",
-          title: "Escolha uma pasta de destino antes de exportar",
+          title: tr("toast.pickOutputDirFirst"),
         });
         openExportModal("active");
         return;
@@ -786,10 +942,13 @@ function App() {
         setExporting(true);
         const res = await invoke<BatchCropResult>("export_batch_items_png", {
           recipe: {
-            outputDir: state.outputDir,
+            outputDir: effectiveDir,
             rotation: 0,
             flipH: false,
             flipV: false,
+            outputFormat: prefs.outputFormat,
+            jpegQuality: prefs.jpegQuality,
+            namePattern: prefs.namePattern.trim() || null,
             items: items.map((it) => {
               const doc = state.docStates[it.sourcePath];
               return {
@@ -813,27 +972,35 @@ function App() {
         if (res.skipped.length > 0) {
           setToast({
             kind: "warning",
-            title: `${res.exportedFiles.length} exportado(s), ${res.skipped.length} ignorado(s)`,
+            title: tr("toast.batchPartial", {
+              exported: res.exportedFiles.length,
+              skipped: res.skipped.length,
+            }),
             detail: res.skipped.map((s) => `${s.fileName}: ${s.reason}`).join("; "),
           });
         } else {
           setToast({
             kind: "success",
-            title: `${res.exportedFiles.length} arquivos exportados`,
-            detail: "Área salva aplicada em todas",
+            title: tr("toast.batchSavedApplied", {
+              count: res.exportedFiles.length,
+            }),
+            detail: tr("toast.batchSavedAppliedDetail"),
           });
+        }
+        if (res.exportedFiles.length > 0) {
+          await maybeOpenExportFolder(effectiveDir);
         }
       } catch (err) {
         setToast({
           kind: "error",
-          title: "Erro ao exportar lote",
+          title: tr("toast.batchErr"),
           detail: String(err),
         });
       } finally {
         setExporting(false);
       }
     },
-    [markExported, openExportModal, setExporting, setToast]
+    [markExported, maybeOpenExportFolder, openExportModal, setExporting, setToast]
   );
 
   const handleApplySavedArea = useCallback(
@@ -853,6 +1020,24 @@ function App() {
         setAreas(area.areas, 0);
         return;
       }
+      const policy = state.preferences.sizeMismatchPolicy;
+      if (policy === "keep") {
+        setAreas(area.areas, 0);
+        return;
+      }
+      if (policy === "scale") {
+        setAreas(
+          area.areas.map((a) =>
+            scaleRectToSize(
+              a,
+              { width: area.sourceWidth, height: area.sourceHeight },
+              oriented
+            )
+          ),
+          0
+        );
+        return;
+      }
       setSizeMismatchPrompt({
         area,
         mode: "single",
@@ -868,6 +1053,7 @@ function App() {
       const state = useEditorStore.getState();
       if (state.images.length === 0) return;
 
+      const policy = state.preferences.sizeMismatchPolicy;
       const resolved: Array<{
         sourcePath: string;
         area: Rect;
@@ -887,6 +1073,26 @@ function App() {
             resolved.push({
               sourcePath: img.path,
               area: a,
+              areaIndex: isMulti ? idx + 1 : undefined,
+            });
+          });
+        } else if (policy === "keep") {
+          area.areas.forEach((a, idx) => {
+            resolved.push({
+              sourcePath: img.path,
+              area: a,
+              areaIndex: isMulti ? idx + 1 : undefined,
+            });
+          });
+        } else if (policy === "scale") {
+          area.areas.forEach((a, idx) => {
+            resolved.push({
+              sourcePath: img.path,
+              area: scaleRectToSize(
+                a,
+                { width: area.sourceWidth, height: area.sourceHeight },
+                oriented
+              ),
               areaIndex: isMulti ? idx + 1 : undefined,
             });
           });
@@ -983,14 +1189,14 @@ function App() {
     if (!state.lastCropAction) {
       setToast({
         kind: "warning",
-        title: "Nenhum corte anterior para repetir",
+        title: tr("toast.noLastCrop"),
       });
       return;
     }
     if (!state.image) {
       setToast({
         kind: "warning",
-        title: "Abra uma imagem primeiro",
+        title: tr("toast.openImageFirst"),
       });
       return;
     }
@@ -1083,7 +1289,7 @@ function App() {
     };
   }, [openImagePaths]);
 
-  // Global shortcuts: Ctrl+O, Ctrl+E, Ctrl+Shift+E, Ctrl+R, Ctrl+Z, Ctrl+Y, Ctrl+A
+  // Global shortcuts: Ctrl+O, Ctrl+E, Ctrl+Shift+E, Ctrl+R, Ctrl+Z, Ctrl+Y, Ctrl+A, Ctrl+,, F1
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -1097,6 +1303,16 @@ function App() {
 
       if (e.key === "F5") {
         e.preventDefault();
+        return;
+      }
+      if (e.key === "F1") {
+        e.preventDefault();
+        setShortcutsModalOpen(true);
+        return;
+      }
+      if (mod && key === ",") {
+        e.preventDefault();
+        setPreferencesModalOpen(true);
         return;
       }
       if (mod && key === "r") {
@@ -1155,7 +1371,14 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [executeExport, handleOpenImagesDialog, handleRepeatLastCrop, openExportModal]);
+  }, [
+    executeExport,
+    handleOpenImagesDialog,
+    handleRepeatLastCrop,
+    openExportModal,
+    setPreferencesModalOpen,
+    setShortcutsModalOpen,
+  ]);
 
   return (
     <div className="app-shell">
@@ -1177,7 +1400,7 @@ function App() {
           className="layout-splitter is-vertical"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Redimensionar barra de ferramentas"
+          aria-label="Resize tool bar"
           onPointerDown={handleRailSplitterPointerDown}
         />
         <div ref={stageColumnRef} className="stage-column">
@@ -1187,7 +1410,7 @@ function App() {
               className="layout-splitter is-horizontal"
               role="separator"
               aria-orientation="horizontal"
-              aria-label="Redimensionar faixa de miniaturas"
+              aria-label="Resize thumbnails"
               onPointerDown={handleThumbSplitterPointerDown}
             />
           )}
@@ -1215,6 +1438,8 @@ function App() {
       />
 
       <SizeMismatchModal onResolve={handleResolveSizeMismatch} />
+      <PreferencesModal />
+      <ShortcutsModal />
 
       {toast && (
         <div className={`toast is-${toast.kind}`} role="status">
@@ -1226,7 +1451,7 @@ function App() {
             type="button"
             className="toast-close"
             onClick={() => setToast(null)}
-            aria-label="Fechar aviso"
+            aria-label={tr("toast.closeAria")}
           >
             <X size={13} />
           </button>

@@ -1,4 +1,6 @@
-use crate::export::{apply_lossless_transform, naming};
+use crate::export::{
+    apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format, OutputFormat,
+};
 use image::{DynamicImage, ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -32,6 +34,12 @@ pub struct TrimRecipe {
     pub margin: u32,
     #[serde(default)]
     pub save_json: bool,
+    #[serde(default)]
+    pub output_format: OutputFormat,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    #[serde(default)]
+    pub name_pattern: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -226,10 +234,22 @@ pub fn export_trim_png(recipe: &TrimRecipe) -> Result<TrimExportResult, String> 
         .filter(|s| !s.is_empty())
         .unwrap_or(default_stem);
 
-    let out_path = naming::resolve_unique_path(output_dir, requested_name, "png", Some(source_path));
-    cropped
-        .save_with_format(&out_path, ImageFormat::Png)
-        .map_err(|e| format!("Erro ao salvar PNG: {e}"))?;
+    let rendered_name = naming::render_name_template(
+        recipe.name_pattern.as_deref(),
+        requested_name,
+        None,
+        None,
+        None,
+        cropped.width(),
+        cropped.height(),
+    );
+    let out_path = naming::resolve_unique_path(
+        output_dir,
+        &rendered_name,
+        recipe.output_format.extension(),
+        Some(source_path),
+    );
+    save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)?;
 
     let file_name = out_path
         .file_name()
@@ -415,6 +435,9 @@ mod tests {
             alpha_threshold: 10,
             margin: 2,
             save_json: true,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
 
         let res = export_trim_png(&recipe).unwrap();

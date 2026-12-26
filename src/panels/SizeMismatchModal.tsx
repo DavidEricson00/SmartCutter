@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { useT } from "../i18n";
 import { useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize } from "../tools/rectangle/rectMath";
 
@@ -10,6 +11,7 @@ interface SizeMismatchModalProps {
 export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
   onResolve,
 }) => {
+  const t = useT();
   const prompt = useEditorStore((s) => s.sizeMismatchPrompt);
   const images = useEditorStore((s) => s.images);
   const rotation = useEditorStore((s) => s.rotation);
@@ -34,7 +36,7 @@ export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
   const targetSize = img
     ? getOrientedSize(img.width, img.height, prompt.mode === "single" ? rotation : 0)
     : null;
-  const fileName = img?.fileName ?? currentPath.split(/[/\\]/).pop() ?? "Imagem";
+  const fileName = img?.fileName ?? currentPath.split(/[/\\]/).pop() ?? "Image";
   const showBatchOption = prompt.mode === "batch" && prompt.targetPaths.length > 1;
 
   return (
@@ -50,12 +52,12 @@ export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
-          <h2 id="size-mismatch-title">Tamanho diferente</h2>
+          <h2 id="size-mismatch-title">{t("mismatch.title")}</h2>
           <button
             type="button"
             className="modal-close"
             onClick={() => setSizeMismatchPrompt(null)}
-            aria-label="Cancelar"
+            aria-label={t("common.cancel")}
           >
             <X size={15} />
           </button>
@@ -63,9 +65,13 @@ export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
 
         <div className="confirm-body">
           <p>
-            A área foi salva para {prompt.area.sourceWidth}×{prompt.area.sourceHeight}, mas{" "}
-            <strong>{fileName}</strong> tem{" "}
-            {targetSize ? `${targetSize.width}×${targetSize.height}` : "outro tamanho"}.
+            {t("mismatch.message", {
+              sw: prompt.area.sourceWidth,
+              sh: prompt.area.sourceHeight,
+              name: fileName,
+              tw: targetSize?.width ?? "?",
+              th: targetSize?.height ?? "?",
+            })}
           </p>
 
           {showBatchOption && (
@@ -75,7 +81,9 @@ export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
                 checked={applyToAll}
                 onChange={(e) => setApplyToAll(e.target.checked)}
               />
-              <span>Aplicar a escolha a todo o lote</span>
+              <span>
+                {t("mismatch.applyAll", { count: prompt.targetPaths.length - 1 })}
+              </span>
             </label>
           )}
         </div>
@@ -86,7 +94,7 @@ export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
             className="btn-secondary-compact"
             onClick={() => setSizeMismatchPrompt(null)}
           >
-            Cancelar
+            {t("common.cancel")}
           </button>
           <div className="modal-footer-actions">
             <button
@@ -94,14 +102,14 @@ export const SizeMismatchModal: React.FC<SizeMismatchModalProps> = ({
               className="btn-secondary-compact"
               onClick={() => onResolve("keep", applyToAll)}
             >
-              Manter pixels
+              {t("mismatch.keep")}
             </button>
             <button
               type="button"
               className="btn-export-primary"
               onClick={() => onResolve("scale", applyToAll)}
             >
-              Escalar
+              {t("mismatch.scale")}
             </button>
           </div>
         </div>

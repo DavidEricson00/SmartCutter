@@ -10,6 +10,7 @@ use export::{
 use formats::ImageInfo;
 use sprite::{SpriteCountRequest, SpriteCountResult, SpriteExportResult, SpriteRecipe};
 use std::path::Path;
+use tauri_plugin_opener::OpenerExt;
 use trim::{TrimBounds, TrimExportResult, TrimRecipe};
 
 #[tauri::command]
@@ -123,6 +124,13 @@ fn export_trim_png(recipe: TrimRecipe) -> Result<TrimExportResult, String> {
     trim::export_trim_png(&recipe)
 }
 
+#[tauri::command]
+fn open_folder(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| format!("Erro ao abrir pasta: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -141,7 +149,8 @@ pub fn run() {
             export_sprite_sheet,
             compute_trim_bounds,
             preview_crop_area,
-            export_trim_png
+            export_trim_png,
+            open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

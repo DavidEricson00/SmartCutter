@@ -8,12 +8,17 @@ import {
   X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
+import { useT } from "../i18n";
 import {
-  getOrientedSize,
-  previewSanitizedFilename,
-  Rect,
-} from "../tools/rectangle/rectMath";
+  getFormatExtension,
+  MAX_JPEG_QUALITY,
+  MIN_JPEG_QUALITY,
+  OutputFormat,
+  renderNamePreview,
+  resolveEffectiveOutputDir,
+} from "../store/preferences";
+import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
+import { getOrientedSize, Rect } from "../tools/rectangle/rectMath";
 import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
 
 interface ExportModalProps {
@@ -31,6 +36,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onPickOutputDir,
   onConfirmExport,
 }) => {
+  const t = useT();
   const isOpen = useEditorStore((s) => s.exportModalOpen);
   const mode = useEditorStore((s) => s.exportModalMode);
   const image = useEditorStore((s) => s.image);
@@ -47,10 +53,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const trimPreviewBounds = useEditorStore((s) => s.trimPreviewBounds);
   const outputDir = useEditorStore((s) => s.outputDir);
   const outputName = useEditorStore((s) => s.outputName);
+  const preferences = useEditorStore((s) => s.preferences);
   const isExporting = useEditorStore((s) => s.isExporting);
 
   const closeExportModal = useEditorStore((s) => s.closeExportModal);
   const setOutputName = useEditorStore((s) => s.setOutputName);
+  const setPreferences = useEditorStore((s) => s.setPreferences);
 
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
@@ -135,7 +143,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     trimPreviewBounds,
   ]);
 
-  // Render exact Rust-computed preview onto the modal canvas
   useEffect(() => {
     if (!isOpen || !image || !previewAreaForRust) return;
     const canvas = previewCanvasRef.current;
@@ -170,18 +177,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           const dx = Math.floor((boxW - drawW) / 2);
           const dy = Math.floor((boxH - drawH) / 2);
 
-          const cell = 8;
-          for (let y = dy; y < dy + drawH; y += cell) {
-            for (let x = dx; x < dx + drawW; x += cell) {
-              const even =
-                (Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2 === 0;
-              ctx.fillStyle = even ? "#2c2c2c" : "#3a3a3a";
-              ctx.fillRect(
-                x,
-                y,
-                Math.min(cell, dx + drawW - x),
-                Math.min(cell, dy + drawH - y)
-              );
+          if (preferences.outputFormat === "jpeg") {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(dx, dy, drawW, drawH);
+          } else {
+            const cell = 8;
+            for (let y = dy; y < dy + drawH; y += cell) {
+              for (let x = dx; x < dx + drawW; x += cell) {
+                const even =
+                  (Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2 === 0;
+                ctx.fillStyle = even ? "#2c2c2c" : "#3a3a3a";
+                ctx.fillRect(
+                  x,
+                  y,
+                  Math.min(cell, dx + drawW - x),
+                  Math.min(cell, dy + drawH - y)
+                );
+              }
             }
           }
 
@@ -198,14 +210,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [flipH, flipV, image, isOpen, previewAreaForRust, rotation]);
+  }, [
+    flipH,
+    flipV,
+    image,
+    isOpen,
+    preferences.outputFormat,
+    previewAreaForRust,
+    rotation,
+  ]);
 
   if (!isOpen) return null;
 
   const isBatch = mode === "batch";
-  const sanitizedBase = previewSanitizedFilename(
-    outputName || image?.stem || "corte"
+  const effectiveOutputDir = resolveEffectiveOutputDir(
+    preferences,
+    outputDir,
+    image?.path
   );
+  const ext = getFormatExtension(preferences.outputFormat);
+  const extUpper = ext.toUpperCase();
+  const baseNameInput = outputName || image?.stem || "corte";
 
   const batchAnalysis =
     isBatch && selection
@@ -234,66 +259,119 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       ? spriteCount.nonEmptyCells
       : spritePreview?.cells.length ?? 0;
 
-  let title = "Exportar PNG";
+  let title = t("export.titleDefault");
   let summaryLine = "";
-  let outputPreview = `${sanitizedBase}.png`;
-  let exportButtonLabel = "Exportar";
+  let outputPreview = `${renderNamePreview(preferences.namePattern, baseNameInput, {
+    width: selection?.width,
+    height: selection?.height,
+  })}.${ext}`;
+  let exportButtonLabel = t("common.export");
   let canConfirm = false;
 
   if (isBatch) {
-    title = `Exportar em todas (${images.length} imagens)`;
+    title = t("export.titleBatch", { count: images.length });
     summaryLine = selection
-      ? `Área ${selection.width} × ${selection.height} px em (${selection.x}, ${selection.y})`
-      : "Sem seleção";
-    outputPreview = `${batchAnalysis?.valid ?? 0} arquivo(s) PNG`;
+      ? t("export.areaSummary", {
+          w: selection.width,
+          h: selection.height,
+          x: selection.x,
+          y: selection.y,
+        })
+      : t("export.noSelection");
+    outputPreview = t("export.filesCount", {
+      count: batchAnalysis?.valid ?? 0,
+      ext: extUpper,
+    });
     exportButtonLabel =
       batchAnalysis && batchAnalysis.valid > 1
-        ? `Exportar ${batchAnalysis.valid}`
-        : "Exportar";
+        ? t("common.exportN", { n: batchAnalysis.valid })
+        : t("common.export");
     canConfirm = Boolean(
-      outputDir && selection && !isExporting && (batchAnalysis?.valid ?? 0) > 0
+      effectiveOutputDir &&
+        selection &&
+        !isExporting &&
+        (batchAnalysis?.valid ?? 0) > 0
     );
   } else if (activeTool === "sprite") {
-    title = "Exportar Sprite Sheet";
+    title = t("export.titleSprite");
     summaryLine =
       spritePreview && !spritePreview.error
-        ? `${effectiveSpriteFiles} arquivo(s), células ${spritePreview.cellWidth} × ${spritePreview.cellHeight} px`
-        : spritePreview?.error ?? "Grade inválida";
-    outputPreview = `${sanitizedBase}/${sanitizedBase}_001.png`;
+        ? t("export.spriteSummary", {
+            count: effectiveSpriteFiles,
+            w: spritePreview.cellWidth,
+            h: spritePreview.cellHeight,
+          })
+        : spritePreview?.error ?? t("export.invalidGrid");
+    const folderName = renderNamePreview("{nome}", baseNameInput);
+    const firstFile = renderNamePreview(preferences.namePattern, baseNameInput, {
+      index: 1,
+      row: 1,
+      col: 1,
+      width: spritePreview?.cellWidth,
+      height: spritePreview?.cellHeight,
+    });
+    outputPreview = `${folderName}/${firstFile}.${ext}`;
     exportButtonLabel =
-      effectiveSpriteFiles > 1 ? `Exportar ${effectiveSpriteFiles}` : "Exportar";
+      effectiveSpriteFiles > 1
+        ? t("common.exportN", { n: effectiveSpriteFiles })
+        : t("common.export");
     canConfirm = Boolean(
       image &&
-        outputDir &&
+        effectiveOutputDir &&
         !isExporting &&
         spritePreview &&
         !spritePreview.error &&
         effectiveSpriteFiles > 0
     );
   } else if (activeTool === "trim") {
-    title = "Exportar Menor Área";
+    title = t("export.titleTrim");
     summaryLine = trimPreviewBounds
-      ? `${trimPreviewBounds.width} × ${trimPreviewBounds.height} px (em ${trimPreviewBounds.x}, ${trimPreviewBounds.y})`
-      : "Nenhum pixel visível";
-    outputPreview = `${sanitizedBase}.png${trim.saveJson ? ` + ${sanitizedBase}_posicoes.json` : ""}`;
-    canConfirm = Boolean(image && outputDir && !isExporting && trimPreviewBounds);
+      ? t("export.singleSummary", {
+          w: trimPreviewBounds.width,
+          h: trimPreviewBounds.height,
+          x: trimPreviewBounds.x,
+          y: trimPreviewBounds.y,
+        })
+      : t("options.trim.noPixels");
+    const trimName = renderNamePreview(preferences.namePattern, baseNameInput, {
+      width: trimPreviewBounds?.width,
+      height: trimPreviewBounds?.height,
+    });
+    outputPreview = `${trimName}.${ext}${trim.saveJson ? ` + ${renderNamePreview("{nome}", baseNameInput)}_posicoes.json` : ""}`;
+    canConfirm = Boolean(image && effectiveOutputDir && !isExporting && trimPreviewBounds);
   } else if (isMultiArea) {
     const activePreviewArea = areas[safePreviewIndex];
     const areaNum = safePreviewIndex + 1;
-    title = `Exportar ${areas.length} recortes PNG`;
+    title = t("export.titleMulti", { count: areas.length });
     summaryLine = activePreviewArea
-      ? `Área ${areaNum}: ${activePreviewArea.width} × ${activePreviewArea.height} px (em ${activePreviewArea.x}, ${activePreviewArea.y})`
+      ? t("export.areaNSummary", {
+          n: areaNum,
+          w: activePreviewArea.width,
+          h: activePreviewArea.height,
+          x: activePreviewArea.x,
+          y: activePreviewArea.y,
+        })
       : "";
-    outputPreview = `${sanitizedBase}_${String(areaNum).padStart(3, "0")}.png`;
-    exportButtonLabel = `Exportar ${areas.length}`;
-    canConfirm = Boolean(image && outputDir && !isExporting);
+    const multiName = renderNamePreview(preferences.namePattern, baseNameInput, {
+      index: areaNum,
+      width: activePreviewArea?.width,
+      height: activePreviewArea?.height,
+    });
+    outputPreview = `${multiName}.${ext}`;
+    exportButtonLabel = t("common.exportN", { n: areas.length });
+    canConfirm = Boolean(image && effectiveOutputDir && !isExporting);
   } else {
-    title = "Exportar Recorte PNG";
+    title = t("export.titleSingle");
     summaryLine = selection
-      ? `${selection.width} × ${selection.height} px (em ${selection.x}, ${selection.y})`
-      : "Desenhe uma seleção antes de exportar";
+      ? t("export.singleSummary", {
+          w: selection.width,
+          h: selection.height,
+          x: selection.x,
+          y: selection.y,
+        })
+      : t("export.drawSelectionFirst");
     canConfirm = Boolean(
-      image && selection && !singleRectOutOfBounds && outputDir && !isExporting
+      image && selection && !singleRectOutOfBounds && effectiveOutputDir && !isExporting
     );
   }
 
@@ -312,7 +390,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             type="button"
             className="modal-close"
             onClick={closeExportModal}
-            aria-label="Fechar"
+            aria-label={t("common.close")}
           >
             <X size={15} />
           </button>
@@ -330,20 +408,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   onClick={() =>
                     setPreviewIndex((i) => (i > 0 ? i - 1 : areas.length - 1))
                   }
-                  title="Recorte anterior"
-                  aria-label="Recorte anterior"
+                  title={t("export.prevSlide")}
+                  aria-label={t("export.prevSlide")}
                 >
                   <ChevronLeft size={14} />
                 </button>
                 <span className="carousel-counter">
-                  {safePreviewIndex + 1} de {areas.length}
+                  {t("export.slideCounter", {
+                    current: safePreviewIndex + 1,
+                    total: areas.length,
+                  })}
                 </span>
                 <button
                   type="button"
                   className="carousel-btn"
                   onClick={() => setPreviewIndex((i) => (i + 1) % areas.length)}
-                  title="Próximo recorte"
-                  aria-label="Próximo recorte"
+                  title={t("export.nextSlide")}
+                  aria-label={t("export.nextSlide")}
                 >
                   <ChevronRight size={14} />
                 </button>
@@ -360,21 +441,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
           <div className="modal-fields">
             <div className="panel-field">
-              <label htmlFor="modal-output-dir">Pasta de destino</label>
+              <label htmlFor="modal-output-dir">{t("export.outputDir")}</label>
               <div className="folder-row">
                 <input
                   id="modal-output-dir"
                   type="text"
                   readOnly
-                  value={outputDir}
-                  placeholder="Escolha uma pasta..."
-                  title={outputDir}
+                  value={effectiveOutputDir}
+                  placeholder={t("export.outputDirPlaceholder")}
+                  title={effectiveOutputDir}
                 />
                 <button
                   type="button"
                   className="btn-icon-square"
                   onClick={onPickOutputDir}
-                  title="Escolher pasta"
+                  title={t("export.pickDir")}
                 >
                   <Folder size={14} />
                 </button>
@@ -385,25 +466,69 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="panel-field">
                 <label htmlFor="modal-output-name">
                   {activeTool === "sprite"
-                    ? "Subpasta e prefixo"
+                    ? t("export.nameSubfolder")
                     : isMultiArea
-                      ? "Prefixo dos arquivos"
-                      : "Nome do arquivo"}
+                      ? t("export.namePrefix")
+                      : t("export.nameFile")}
                 </label>
                 <input
                   id="modal-output-name"
                   type="text"
                   value={outputName}
-                  placeholder="nome_do_corte"
+                  placeholder={t("export.namePlaceholder")}
                   onChange={(e) => setOutputName(e.target.value)}
                 />
+              </div>
+            )}
+
+            <div className="export-format-row">
+              <div className="panel-field">
+                <label htmlFor="modal-output-format">{t("export.format")}</label>
+                <select
+                  id="modal-output-format"
+                  className="pref-select"
+                  value={preferences.outputFormat}
+                  onChange={(e) =>
+                    setPreferences({ outputFormat: e.target.value as OutputFormat })
+                  }
+                >
+                  <option value="png">{t("export.formatPng")}</option>
+                  <option value="webp">{t("export.formatWebp")}</option>
+                  <option value="jpeg">{t("export.formatJpeg")}</option>
+                </select>
+              </div>
+
+              {preferences.outputFormat === "jpeg" && (
+                <div className="panel-field">
+                  <label htmlFor="modal-jpeg-q">
+                    {t("export.jpegQuality")} ({preferences.jpegQuality}%)
+                  </label>
+                  <input
+                    id="modal-jpeg-q"
+                    type="range"
+                    min={MIN_JPEG_QUALITY}
+                    max={MAX_JPEG_QUALITY}
+                    step={5}
+                    value={preferences.jpegQuality}
+                    onChange={(e) =>
+                      setPreferences({ jpegQuality: Number(e.target.value) })
+                    }
+                  />
+                </div>
+              )}
+            </div>
+
+            {preferences.outputFormat === "jpeg" && (
+              <div className="panel-alert is-warning">
+                <AlertTriangle size={13} />
+                <span>{t("export.jpegWarning")}</span>
               </div>
             )}
 
             {singleRectOutOfBounds && (
               <div className="panel-alert is-warning">
                 <AlertTriangle size={13} />
-                <span>A área selecionada ultrapassa os limites da imagem atual.</span>
+                <span>{t("export.outOfBoundsWarn")}</span>
               </div>
             )}
 
@@ -411,8 +536,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="panel-alert is-warning">
                 <AlertTriangle size={13} />
                 <span>
-                  {batchAnalysis.skipped.length} imagem(ns) serão ignoradas por serem menores que a área:{" "}
-                  {batchAnalysis.skipped.join(", ")}.
+                  {t("export.batchSkippedWarn", {
+                    count: batchAnalysis.skipped.length,
+                    files: batchAnalysis.skipped.join(", "),
+                  })}
                 </span>
               </div>
             )}
@@ -424,8 +551,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <div className="panel-alert is-warning">
                   <AlertTriangle size={13} />
                   <span>
-                    A imagem não divide exatamente (sobra {spritePreview.remainderX}×
-                    {spritePreview.remainderY} px).
+                    {t("export.spriteRemainderWarn", {
+                      x: spritePreview.remainderX,
+                      y: spritePreview.remainderY,
+                    })}
                   </span>
                 </div>
               )}
@@ -433,16 +562,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         <div className="modal-footer">
-          <span className="modal-shortcut-hint">
-            Ctrl+Shift+E exporta direto com as últimas opções
-          </span>
+          <span className="modal-shortcut-hint">{t("export.quickHint")}</span>
           <div className="modal-footer-actions">
             <button
               type="button"
               className="btn-secondary-compact"
               onClick={closeExportModal}
             >
-              Cancelar
+              {t("common.cancel")}
             </button>
             <button
               type="button"
@@ -451,7 +578,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={onConfirmExport}
             >
               <Download size={14} />
-              <span>{isExporting ? "Exportando..." : exportButtonLabel}</span>
+              <span>{isExporting ? t("common.exporting") : exportButtonLabel}</span>
             </button>
           </div>
         </div>

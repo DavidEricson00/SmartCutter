@@ -1,5 +1,7 @@
-use crate::export::{apply_lossless_transform, naming};
-use image::{DynamicImage, ImageFormat, ImageReader};
+use crate::export::{
+    apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format, OutputFormat,
+};
+use image::{DynamicImage, ImageReader};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -37,6 +39,12 @@ pub struct SpriteRecipe {
     pub offset_y: u32,
     #[serde(default)]
     pub skip_empty: bool,
+    #[serde(default)]
+    pub output_format: OutputFormat,
+    #[serde(default = "default_jpeg_quality")]
+    pub jpeg_quality: u8,
+    #[serde(default)]
+    pub name_pattern: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -363,12 +371,23 @@ pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, 
         }
 
         let cropped = oriented.crop_imm(cell.x, cell.y, cell.width, cell.height);
-        let base_file_name = format!("{sanitized_base}_{:03}", cell.index);
-        let out_path =
-            naming::resolve_unique_path(&subfolder, &base_file_name, "png", Some(source_path));
+        let base_file_name = naming::render_name_template(
+            recipe.name_pattern.as_deref(),
+            &sanitized_base,
+            Some(cell.index),
+            Some(cell.row + 1),
+            Some(cell.col + 1),
+            cell.width,
+            cell.height,
+        );
+        let out_path = naming::resolve_unique_path(
+            &subfolder,
+            &base_file_name,
+            recipe.output_format.extension(),
+            Some(source_path),
+        );
 
-        cropped
-            .save_with_format(&out_path, ImageFormat::Png)
+        save_image_in_format(&cropped, &out_path, recipe.output_format, recipe.jpeg_quality)
             .map_err(|e| format!("Erro ao salvar sprite '{}': {e}", out_path.display()))?;
 
         exported_files.push(out_path.to_string_lossy().to_string());
@@ -434,6 +453,9 @@ mod tests {
             offset_x: 0,
             offset_y: 0,
             skip_empty: false,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
 
         let res = export_sprite_sheet(&recipe).unwrap();
@@ -480,6 +502,9 @@ mod tests {
             offset_x: 0,
             offset_y: 0,
             skip_empty: true,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
 
         let first = export_sprite_sheet(&recipe).unwrap();
@@ -556,6 +581,9 @@ mod tests {
             offset_x: 0,
             offset_y: 0,
             skip_empty: false,
+            output_format: OutputFormat::Png,
+            jpeg_quality: 90,
+            name_pattern: None,
         };
         let res = export_sprite_sheet(&recipe).unwrap();
         assert_eq!(res.columns, 4);

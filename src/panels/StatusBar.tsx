@@ -1,9 +1,11 @@
 import React from "react";
 import { Maximize2, Minus, Plus } from "lucide-react";
+import { useT } from "../i18n";
 import { useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize } from "../tools/rectangle/rectMath";
 
 export const StatusBar: React.FC = () => {
+  const t = useT();
   const image = useEditorStore((s) => s.image);
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
@@ -42,43 +44,41 @@ export const StatusBar: React.FC = () => {
             </span>
           </>
         ) : (
-          <span className="status-meta">Nenhuma imagem aberta</span>
+          <span className="status-meta">{t("status.noImage")}</span>
         )}
       </div>
 
       <div className="status-right">
-        <span className="status-readout" title="Posição do cursor">
-          <span className="readout-label">Cursor</span>
+        <span className="status-readout" title={t("status.cursorTitle")}>
+          <span className="readout-label">{t("status.cursor")}</span>
           <span className="readout-value">
             {cursorPos ? `${cursorPos.x}, ${cursorPos.y}` : ""}
           </span>
         </span>
 
-        <span className="status-readout" title="Tamanho da seleção">
-          <span className="readout-label">Seleção</span>
+        <span className="status-readout" title={t("status.selectionTitle")}>
+          <span className="readout-label">{t("status.selection")}</span>
           <span className="readout-value">
-            {selection
-              ? `${selection.width} × ${selection.height}`
-              : ""}
+            {selection ? `${selection.width} × ${selection.height}` : ""}
           </span>
         </span>
 
         <div className="status-divider" />
 
-        <div className="zoom-controls" aria-label="Controles de zoom">
+        <div className="zoom-controls" aria-label={t("status.zoomAria")}>
           <button
             type="button"
             className="zoom-btn"
             onClick={zoomOut}
             disabled={!image}
-            title="Diminuir zoom"
-            aria-label="Diminuir zoom"
+            title={t("status.zoomOut")}
+            aria-label={t("status.zoomOut")}
           >
             <Minus size={12} />
           </button>
           <span
             className="zoom-readout"
-            title="Zoom atual"
+            title={t("status.zoomCurrent")}
             aria-live="polite"
           >
             {zoomPercent}%
@@ -88,8 +88,8 @@ export const StatusBar: React.FC = () => {
             className="zoom-btn"
             onClick={zoomIn}
             disabled={!image}
-            title="Aumentar zoom"
-            aria-label="Aumentar zoom"
+            title={t("status.zoomIn")}
+            aria-label={t("status.zoomIn")}
           >
             <Plus size={12} />
           </button>
@@ -98,17 +98,17 @@ export const StatusBar: React.FC = () => {
             className="zoom-text-btn"
             onClick={fitToScreen}
             disabled={!image}
-            title="Ajustar à tela"
+            title={t("status.fitTitle")}
           >
             <Maximize2 size={11} />
-            <span>Ajustar</span>
+            <span>{t("status.fit")}</span>
           </button>
           <button
             type="button"
             className="zoom-text-btn"
             onClick={zoomTo100}
             disabled={!image}
-            title="Zoom 100%"
+            title={t("status.zoom100Title")}
           >
             100%
           </button>

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { AlertTriangle, Plus, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { useT } from "../i18n";
 import {
   doesRectFitSize,
   isDocDirty,
@@ -12,6 +13,7 @@ interface ThumbnailStripProps {
 }
 
 export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({ onAddImages }) => {
+  const t = useT();
   const images = useEditorStore((s) => s.images);
   const docStates = useEditorStore((s) => s.docStates);
   const activeImageIndex = useEditorStore((s) => s.activeImageIndex);
@@ -38,7 +40,7 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({ onAddImages }) =
         } as React.CSSProperties
       }
       role="tablist"
-      aria-label="Imagens abertas"
+      aria-label={t("thumbs.aria")}
     >
       {images.map((img, idx) => {
         const isActive = idx === activeImageIndex;
@@ -92,19 +94,19 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({ onAddImages }) =
               draggable={false}
             />
             <span className="thumb-name">
-              {dirty && <span className="thumb-dirty-dot" aria-label="Não exportada" />}
+              {dirty && <span className="thumb-dirty-dot" aria-label={t("thumbs.dirty")} />}
               {img.fileName}
             </span>
             {outOfBounds && (
-              <span className="thumb-warn-badge" title="Área não cabe nesta imagem">
+              <span className="thumb-warn-badge" title={t("thumbs.outOfBounds")}>
                 <AlertTriangle size={11} />
               </span>
             )}
             <button
               type="button"
               className="thumb-close"
-              title="Fechar imagem"
-              aria-label={`Fechar ${img.fileName}`}
+              title={t("thumbs.close")}
+              aria-label={t("thumbs.closeAria", { name: img.fileName })}
               onClick={(e) => {
                 e.stopPropagation();
                 requestCloseImage(idx);
@@ -120,8 +122,8 @@ export const ThumbnailStrip: React.FC<ThumbnailStripProps> = ({ onAddImages }) =
         type="button"
         className="thumb-add-btn"
         onClick={onAddImages}
-        title="Abrir imagem (Ctrl+O)"
-        aria-label="Abrir imagem"
+        title={t("thumbs.add")}
+        aria-label={t("thumbs.addAria")}
       >
         <Plus size={15} />
       </button>

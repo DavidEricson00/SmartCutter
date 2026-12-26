@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
+import { useT } from "../i18n";
 import { useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize } from "../tools/rectangle/rectMath";
 
@@ -12,7 +13,7 @@ interface MenuBarProps {
   onLoadAreaJson: () => void;
 }
 
-type MenuId = "arquivo" | "editar" | "imagem" | "exibir";
+type MenuId = "arquivo" | "editar" | "imagem" | "exibir" | "ajuda";
 
 export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenImages,
@@ -22,6 +23,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   onSaveAreaJson,
   onLoadAreaJson,
 }) => {
+  const t = useT();
   const [openMenu, setOpenMenu] = useState<MenuId | null>(null);
   const barRef = useRef<HTMLElement>(null);
 
@@ -39,6 +41,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const redo = useEditorStore((s) => s.redo);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
   const setSavedAreasModalOpen = useEditorStore((s) => s.setSavedAreasModalOpen);
+  const setPreferencesModalOpen = useEditorStore((s) => s.setPreferencesModalOpen);
+  const setShortcutsModalOpen = useEditorStore((s) => s.setShortcutsModalOpen);
   const rotateRight = useEditorStore((s) => s.rotateRight);
   const rotateLeft = useEditorStore((s) => s.rotateLeft);
   const flipHorizontal = useEditorStore((s) => s.flipHorizontal);
@@ -78,7 +82,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   };
 
   return (
-    <header ref={barRef} className="menu-bar" role="menubar" aria-label="Menu principal">
+    <header ref={barRef} className="menu-bar" role="menubar" aria-label={t("menu.mainAria")}>
       <div className="menu-items">
         <div className="menu-root">
           <button
@@ -87,7 +91,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             onClick={() => setOpenMenu((m) => (m === "arquivo" ? null : "arquivo"))}
             onMouseEnter={() => openMenu && setOpenMenu("arquivo")}
           >
-            Arquivo
+            {t("menu.file")}
           </button>
           {openMenu === "arquivo" && (
             <div className="menu-dropdown" role="menu">
@@ -96,7 +100,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 className="menu-action"
                 onClick={() => runAndClose(onOpenImages)}
               >
-                <span>Abrir imagem(ns)...</span>
+                <span>{t("menu.file.open")}</span>
                 <span className="menu-shortcut">Ctrl+O</span>
               </button>
               <button
@@ -105,7 +109,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image}
                 onClick={() => runAndClose(onOpenExportModal)}
               >
-                <span>Exportar...</span>
+                <span>{t("menu.file.export")}</span>
                 <span className="menu-shortcut">Ctrl+E</span>
               </button>
               <button
@@ -114,7 +118,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image}
                 onClick={() => runAndClose(onQuickExport)}
               >
-                <span>Exportação rápida</span>
+                <span>{t("menu.file.quickExport")}</span>
                 <span className="menu-shortcut">Ctrl+Shift+E</span>
               </button>
               <button
@@ -123,7 +127,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image}
                 onClick={() => runAndClose(onRepeatLastCrop)}
               >
-                <span>Repetir último corte</span>
+                <span>{t("menu.file.repeatLast")}</span>
                 <span className="menu-shortcut">Ctrl+R</span>
               </button>
               <div className="menu-sep" />
@@ -133,14 +137,14 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image || !selection}
                 onClick={() => runAndClose(onSaveAreaJson)}
               >
-                <span>Salvar área (JSON)...</span>
+                <span>{t("menu.file.saveAreaJson")}</span>
               </button>
               <button
                 type="button"
                 className="menu-action"
                 onClick={() => runAndClose(onLoadAreaJson)}
               >
-                <span>Carregar área (JSON)...</span>
+                <span>{t("menu.file.loadAreaJson")}</span>
               </button>
             </div>
           )}
@@ -153,7 +157,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             onClick={() => setOpenMenu((m) => (m === "editar" ? null : "editar"))}
             onMouseEnter={() => openMenu && setOpenMenu("editar")}
           >
-            Editar
+            {t("menu.edit")}
           </button>
           {openMenu === "editar" && (
             <div className="menu-dropdown" role="menu">
@@ -163,7 +167,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!canUndo}
                 onClick={() => runAndClose(undo)}
               >
-                <span>Desfazer</span>
+                <span>{t("menu.edit.undo")}</span>
                 <span className="menu-shortcut">Ctrl+Z</span>
               </button>
               <button
@@ -172,7 +176,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!canRedo}
                 onClick={() => runAndClose(redo)}
               >
-                <span>Refazer</span>
+                <span>{t("menu.edit.redo")}</span>
                 <span className="menu-shortcut">Ctrl+Y</span>
               </button>
               <div className="menu-sep" />
@@ -182,7 +186,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image}
                 onClick={() => runAndClose(selectFullImage)}
               >
-                <span>Selecionar tudo</span>
+                <span>{t("menu.edit.selectAll")}</span>
                 <span className="menu-shortcut">Ctrl+A</span>
               </button>
               <button
@@ -191,7 +195,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!selection}
                 onClick={() => runAndClose(() => setSelection(null, true))}
               >
-                <span>Limpar seleção</span>
+                <span>{t("menu.edit.clearSelection")}</span>
                 <span className="menu-shortcut">Esc</span>
               </button>
               <div className="menu-sep" />
@@ -204,7 +208,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   <span className="menu-check-slot">
                     {keepArea && <Check size={12} />}
                   </span>
-                  <span>Manter área ao trocar imagem</span>
+                  <span>{t("menu.edit.keepArea")}</span>
                 </span>
               </button>
               <button
@@ -212,7 +216,16 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 className="menu-action"
                 onClick={() => runAndClose(() => setSavedAreasModalOpen(true))}
               >
-                <span>Áreas salvas...</span>
+                <span>{t("menu.edit.savedAreas")}</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(() => setPreferencesModalOpen(true))}
+              >
+                <span>{t("menu.edit.preferences")}</span>
+                <span className="menu-shortcut">Ctrl+,</span>
               </button>
             </div>
           )}
@@ -225,7 +238,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             onClick={() => setOpenMenu((m) => (m === "imagem" ? null : "imagem"))}
             onMouseEnter={() => openMenu && setOpenMenu("imagem")}
           >
-            Imagem
+            {t("menu.image")}
           </button>
           {openMenu === "imagem" && (
             <div className="menu-dropdown" role="menu">
@@ -235,7 +248,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image}
                 onClick={() => runAndClose(rotateRight)}
               >
-                <span>Girar 90° horário</span>
+                <span>{t("menu.image.rotateCW")}</span>
               </button>
               <button
                 type="button"
@@ -243,7 +256,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 disabled={!image}
                 onClick={() => runAndClose(rotateLeft)}
               >
-                <span>Girar 90° anti-horário</span>
+                <span>{t("menu.image.rotateCCW")}</span>
               </button>
               <div className="menu-sep" />
               <button
@@ -256,7 +269,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   <span className="menu-check-slot">
                     {flipH && <Check size={12} />}
                   </span>
-                  <span>Inverter horizontal</span>
+                  <span>{t("menu.image.flipH")}</span>
                 </span>
               </button>
               <button
@@ -269,7 +282,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   <span className="menu-check-slot">
                     {flipV && <Check size={12} />}
                   </span>
-                  <span>Inverter vertical</span>
+                  <span>{t("menu.image.flipV")}</span>
                 </span>
               </button>
             </div>
@@ -283,7 +296,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             onClick={() => setOpenMenu((m) => (m === "exibir" ? null : "exibir"))}
             onMouseEnter={() => openMenu && setOpenMenu("exibir")}
           >
-            Exibir
+            {t("menu.view")}
           </button>
           {openMenu === "exibir" && (
             <div className="menu-dropdown" role="menu">
@@ -292,7 +305,30 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 className="menu-action"
                 onClick={() => runAndClose(resetLayout)}
               >
-                <span>Restaurar layout padrão</span>
+                <span>{t("menu.view.resetLayout")}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-root">
+          <button
+            type="button"
+            className={`menu-trigger${openMenu === "ajuda" ? " is-open" : ""}`}
+            onClick={() => setOpenMenu((m) => (m === "ajuda" ? null : "ajuda"))}
+            onMouseEnter={() => openMenu && setOpenMenu("ajuda")}
+          >
+            {t("menu.help")}
+          </button>
+          {openMenu === "ajuda" && (
+            <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(() => setShortcutsModalOpen(true))}
+              >
+                <span>{t("menu.help.shortcuts")}</span>
+                <span className="menu-shortcut">F1</span>
               </button>
             </div>
           )}

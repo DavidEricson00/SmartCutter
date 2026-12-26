@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { X } from "lucide-react";
+import { useT } from "../i18n";
 import { useEditorStore } from "../store/useEditorStore";
 
 interface ConfirmCloseModalProps {
@@ -13,6 +14,7 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
   onDiscardCurrent,
   onDiscardAll,
 }) => {
+  const t = useT();
   const closeQueue = useEditorStore((s) => s.closeQueue);
   const images = useEditorStore((s) => s.images);
   const cancelCloseQueue = useEditorStore((s) => s.cancelCloseQueue);
@@ -33,7 +35,7 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
   const currentPath = closeQueue.queue[0];
   const currentImg = images.find((i) => i.path === currentPath);
   const fileName =
-    currentImg?.fileName ?? currentPath.split(/[/\\]/).pop() ?? "Imagem";
+    currentImg?.fileName ?? currentPath.split(/[/\\]/).pop() ?? "Image";
   const showProgress = closeQueue.total > 1;
   const showDiscardAll = closeQueue.mode === "app" && closeQueue.queue.length > 1;
 
@@ -48,10 +50,13 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
       >
         <div className="modal-header">
           <div className="confirm-title-row">
-            <h2 id="confirm-close-title">Alterações não exportadas</h2>
+            <h2 id="confirm-close-title">{t("closeConfirm.title")}</h2>
             {showProgress && (
               <span className="confirm-progress">
-                {closeQueue.processed + 1} de {closeQueue.total}
+                {t("closeConfirm.progress", {
+                  current: closeQueue.processed + 1,
+                  total: closeQueue.total,
+                })}
               </span>
             )}
           </div>
@@ -59,16 +64,14 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
             type="button"
             className="modal-close"
             onClick={cancelCloseQueue}
-            aria-label="Cancelar"
+            aria-label={t("common.cancel")}
           >
             <X size={15} />
           </button>
         </div>
 
         <div className="confirm-body">
-          <p>
-            <strong>{fileName}</strong> tem alterações não exportadas.
-          </p>
+          <p>{t("closeConfirm.message", { name: fileName })}</p>
         </div>
 
         <div className="modal-footer">
@@ -77,7 +80,7 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
             className="btn-secondary-compact"
             onClick={cancelCloseQueue}
           >
-            Cancelar
+            {t("common.cancel")}
           </button>
           <div className="modal-footer-actions">
             {showDiscardAll && (
@@ -86,7 +89,7 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
                 className="btn-secondary-compact btn-danger-subtle"
                 onClick={onDiscardAll}
               >
-                Descartar todas
+                {t("closeConfirm.discardAll")}
               </button>
             )}
             <button
@@ -94,14 +97,14 @@ export const ConfirmCloseModal: React.FC<ConfirmCloseModalProps> = ({
               className="btn-secondary-compact btn-danger-subtle"
               onClick={onDiscardCurrent}
             >
-              Descartar
+              {t("closeConfirm.discard")}
             </button>
             <button
               type="button"
               className="btn-export-primary"
               onClick={onExportCurrent}
             >
-              Exportar
+              {t("common.export")}
             </button>
           </div>
         </div>
