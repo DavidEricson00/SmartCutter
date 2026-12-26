@@ -182,6 +182,7 @@ body,
   position: absolute;
   top: 26px;
   left: 0;
+  width: max-content;
   min-width: 230px;
   padding: 4px 0;
   background: var(--chrome-panel);
@@ -202,7 +203,8 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 20px;
+  white-space: nowrap;
   cursor: pointer;
   text-align: left;
 }
@@ -1821,4 +1823,59 @@ body,
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+}
+
+/* Filename pattern token chips & live preview */
+.token-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.token-chip {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border: 1px solid var(--border-hairline);
+  background: var(--chrome-btn);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  cursor: pointer;
+}
+
+.token-chip:hover {
+  background: var(--accent-subtle-bg);
+  border-color: var(--accent-subtle-border);
+  color: var(--accent-subtle-text);
+}
+
+.pattern-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 3px;
+  background: var(--chrome-bar);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.9em;
+}
+
+.pattern-preview-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.pattern-preview-label {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.pattern-preview-value {
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

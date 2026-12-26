@@ -13,6 +13,7 @@ import {
   resolveLanguage,
   resolveTheme,
   sanitizePreferences,
+  validateNamePattern,
 } from "./preferences";
 import { ImageInfo, isAnyModalOpen, useEditorStore } from "./useEditorStore";
 
@@ -96,20 +97,42 @@ describe("Preferences, system theme/language resolution, and i18n completeness",
     ).toBe("/out/fixed");
   });
 
-  it("renders output filename templates with placeholders", () => {
+  it("renders output filename templates with English tokens, free text, auto index, and validates errors", () => {
     expect(
-      renderNamePreview("{nome}_{largura}x{altura}", "Herói", {
+      renderNamePreview("icon-{name}_{width}x{height}", "Herói", {
         width: 32,
         height: 64,
       })
-    ).toBe("Heroi_32x64");
+    ).toBe("icon-Heroi_32x64");
     expect(
-      renderNamePreview("{nome}_{linha}_{coluna}", "sheet", {
+      renderNamePreview("{name}_{row}_{col}", "sheet", {
         index: 3,
         row: 2,
         col: 4,
       })
     ).toBe("sheet_02_04");
+    // Multiple files always get an index even if pattern has no {index}
+    expect(renderNamePreview("{name}", "sprite", { index: 2 })).toBe("sprite_002");
+
+    // Validation catches unknown tokens, unbalanced braces and invalid filename chars
+    expect(validateNamePattern("{name}_{width}x{height}")).toEqual({
+      unknownTokens: [],
+      hasUnbalancedBraces: false,
+      hasInvalidChars: false,
+    });
+    expect(validateNamePattern("{nome}_{foo}")).toMatchObject({
+      unknownTokens: ["{nome}", "{foo}"],
+      hasUnbalancedBraces: false,
+      hasInvalidChars: false,
+    });
+    expect(validateNamePattern("{name}/{index}?")).toMatchObject({
+      unknownTokens: [],
+      hasUnbalancedBraces: false,
+      hasInvalidChars: true,
+    });
+    expect(validateNamePattern("{name_{index}")).toMatchObject({
+      hasUnbalancedBraces: true,
+    });
   });
 
   it("applies confirmOnClose, openZoomMode, resetPreferences and modal shortcut lock", () => {

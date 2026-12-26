@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Folder, RotateCcw, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Select } from "../components/Select";
-import { useT } from "../i18n";
+import { TranslationKey, useT } from "../i18n";
 import {
   getFormatExtension,
   LanguagePreference,
@@ -10,6 +10,7 @@ import {
   MAX_UI_SCALE,
   MIN_JPEG_QUALITY,
   MIN_UI_SCALE,
+  NameToken,
   OpenZoomMode,
   OutputDirMode,
   OutputFormat,
@@ -17,6 +18,7 @@ import {
   SizeMismatchPolicy,
   ThemePreference,
   TransparencyBg,
+  validateNamePattern,
 } from "../store/preferences";
 import { useEditorStore } from "../store/useEditorStore";
 
@@ -31,6 +33,7 @@ export const PreferencesModal: React.FC = () => {
   const setPreferencesModalOpen = useEditorStore((s) => s.setPreferencesModalOpen);
 
   const [tab, setTab] = useState<PrefsTab>("general");
+  const patternInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -57,13 +60,54 @@ export const PreferencesModal: React.FC = () => {
     }
   };
 
-  const exampleName = `${renderNamePreview(prefs.namePattern, "sprite", {
+  const ext = getFormatExtension(prefs.outputFormat);
+  const singlePreview = `${renderNamePreview(prefs.namePattern, "sprite", {
+    width: 64,
+    height: 64,
+  })}.${ext}`;
+  const multiPreview1 = `${renderNamePreview(prefs.namePattern, "sprite", {
     index: 1,
+    row: 1,
+    col: 1,
+    width: 64,
+    height: 64,
+  })}.${ext}`;
+  const multiPreview2 = `${renderNamePreview(prefs.namePattern, "sprite", {
+    index: 2,
     row: 1,
     col: 2,
     width: 64,
     height: 64,
-  })}.${getFormatExtension(prefs.outputFormat)}`;
+  })}.${ext}`;
+  const validation = validateNamePattern(prefs.namePattern);
+
+  const insertToken = (token: NameToken) => {
+    const tag = `{${token}}`;
+    const input = patternInputRef.current;
+    const current = prefs.namePattern;
+    if (input && typeof input.selectionStart === "number") {
+      const start = input.selectionStart;
+      const end = input.selectionEnd ?? start;
+      const next = current.slice(0, start) + tag + current.slice(end);
+      setPreferences({ namePattern: next });
+      requestAnimationFrame(() => {
+        input.focus();
+        const pos = start + tag.length;
+        input.setSelectionRange(pos, pos);
+      });
+    } else {
+      setPreferences({ namePattern: current + tag });
+    }
+  };
+
+  const tokenDefs: Array<{ token: NameToken; descKey: TranslationKey }> = [
+    { token: "name", descKey: "prefs.token.name" },
+    { token: "index", descKey: "prefs.token.index" },
+    { token: "row", descKey: "prefs.token.row" },
+    { token: "col", descKey: "prefs.token.col" },
+    { token: "width", descKey: "prefs.token.width" },
+    { token: "height", descKey: "prefs.token.height" },
+  ];
 
   return (
     <div
@@ -236,7 +280,6 @@ export const PreferencesModal: React.FC = () => {
                       setPreferences({ uiScale: Number(e.target.value) })
                     }
                   />
-                  <span className="pref-hint">{t("prefs.uiScaleHint")}</span>
                 </div>
               </>
             )}
@@ -333,6 +376,7 @@ export const PreferencesModal: React.FC = () => {
                     {t("prefs.namePattern")}
                   </label>
                   <input
+                    ref={patternInputRef}
                     id="pref-name-pattern"
                     type="text"
                     className="pref-text-input"
@@ -341,10 +385,58 @@ export const PreferencesModal: React.FC = () => {
                       setPreferences({ namePattern: e.target.value })
                     }
                   />
+                  <div className="token-chips">
+                    {tokenDefs.map(({ token, descKey }) => (
+                      <button
+                        key={token}
+                        type="button"
+                        className="token-chip"
+                        title={t(descKey)}
+                        onClick={() => insertToken(token)}
+                      >
+                        {`{${token}}`}
+                      </button>
+                    ))}
+                  </div>
                   <span className="pref-hint">{t("prefs.namePatternHint")}</span>
-                  <span className="pref-hint">
-                    {t("prefs.namePatternExample", { example: exampleName })}
-                  </span>
+                  <div className="pattern-preview-box">
+                    <div className="pattern-preview-row">
+                      <span className="pattern-preview-label">
+                        {t("prefs.previewSingle")}
+                      </span>
+                      <span className="pattern-preview-value">{singlePreview}</span>
+                    </div>
+                    <div className="pattern-preview-row">
+                      <span className="pattern-preview-label">
+                        {t("prefs.previewMulti")}
+                      </span>
+                      <span className="pattern-preview-value">
+                        {multiPreview1}, {multiPreview2}
+                      </span>
+                    </div>
+                  </div>
+                  {validation.unknownTokens.length > 0 && (
+                    <div className="panel-alert is-warning">
+                      <AlertTriangle size={13} />
+                      <span>
+                        {t("prefs.patternWarnUnknown", {
+                          tokens: validation.unknownTokens.join(", "),
+                        })}
+                      </span>
+                    </div>
+                  )}
+                  {validation.hasUnbalancedBraces && (
+                    <div className="panel-alert is-warning">
+                      <AlertTriangle size={13} />
+                      <span>{t("prefs.patternWarnBraces")}</span>
+                    </div>
+                  )}
+                  {validation.hasInvalidChars && (
+                    <div className="panel-alert is-warning">
+                      <AlertTriangle size={13} />
+                      <span>{t("prefs.patternWarnChars")}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pref-group">

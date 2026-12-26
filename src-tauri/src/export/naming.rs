@@ -37,13 +37,13 @@ pub fn sanitize_filename(input: &str) -> String {
 }
 
 /// Renders an output filename stem using an optional user template.
-/// Supported placeholders (PT and EN):
-/// - `{nome}` / `{name}`: sanitized base name
-/// - `{indice}` / `{index}`: 3-digit zero-padded index (`001`)
-/// - `{linha}` / `{row}`: 2-digit zero-padded row (`01`)
-/// - `{coluna}` / `{col}`: 2-digit zero-padded column (`01`)
-/// - `{largura}` / `{width}`: crop width in pixels
-/// - `{altura}` / `{height}`: crop height in pixels
+/// Supported placeholders:
+/// - `{name}`: sanitized base name
+/// - `{index}`: 3-digit zero-padded index (`001`)
+/// - `{row}`: 2-digit zero-padded row (`01`)
+/// - `{col}`: 2-digit zero-padded column (`01`)
+/// - `{width}`: crop width in pixels
+/// - `{height}`: crop height in pixels
 pub fn render_name_template(
     pattern: Option<&str>,
     base_name: &str,
@@ -63,12 +63,8 @@ pub fn render_name_template(
         };
     };
 
-    let has_index_token = tpl.contains("{indice}")
-        || tpl.contains("{index}")
-        || tpl.contains("{linha}")
-        || tpl.contains("{row}")
-        || tpl.contains("{coluna}")
-        || tpl.contains("{col}");
+    let has_index_token =
+        tpl.contains("{index}") || tpl.contains("{row}") || tpl.contains("{col}");
 
     let idx_str = format!("{:03}", index.unwrap_or(1));
     let row_str = format!("{:02}", row.unwrap_or(1));
@@ -77,17 +73,11 @@ pub fn render_name_template(
     let h_str = height.to_string();
 
     let mut rendered = tpl
-        .replace("{nome}", &clean_base)
         .replace("{name}", &clean_base)
-        .replace("{indice}", &idx_str)
         .replace("{index}", &idx_str)
-        .replace("{linha}", &row_str)
         .replace("{row}", &row_str)
-        .replace("{coluna}", &col_str)
         .replace("{col}", &col_str)
-        .replace("{largura}", &w_str)
         .replace("{width}", &w_str)
-        .replace("{altura}", &h_str)
         .replace("{height}", &h_str);
 
     if let Some(idx) = index {
@@ -177,20 +167,20 @@ mod tests {
     #[test]
     fn renders_name_templates_with_placeholders_and_auto_index() {
         assert_eq!(
-            render_name_template(Some("{nome}_{largura}x{altura}"), "Herói", None, None, None, 64, 32),
+            render_name_template(Some("{name}_{width}x{height}"), "Herói", None, None, None, 64, 32),
             "Heroi_64x32"
         );
         assert_eq!(
-            render_name_template(Some("{nome}_{linha}_{coluna}"), "folha", Some(3), Some(2), Some(4), 16, 16),
+            render_name_template(Some("{name}_{row}_{col}"), "folha", Some(3), Some(2), Some(4), 16, 16),
             "folha_02_04"
         );
         assert_eq!(
-            render_name_template(Some("{nome}_{indice}"), "corte", Some(5), None, None, 100, 100),
-            "corte_005"
+            render_name_template(Some("btn-{name}_{index}"), "corte", Some(5), None, None, 100, 100),
+            "btn-corte_005"
         );
-        // When exporting multiple items without index placeholder, auto-appends index
+        // When exporting multiple items without {index}, auto-appends index
         assert_eq!(
-            render_name_template(Some("{nome}"), "corte", Some(2), None, None, 100, 100),
+            render_name_template(Some("{name}"), "corte", Some(2), None, None, 100, 100),
             "corte_002"
         );
     }

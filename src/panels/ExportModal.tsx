@@ -314,7 +314,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             h: spritePreview.cellHeight,
           })
         : spritePreview?.error ?? t("export.invalidGrid");
-    const folderName = renderNamePreview("{nome}", baseNameInput);
+    const folderName = renderNamePreview("{name}", baseNameInput);
     const firstFile = renderNamePreview(preferences.namePattern, baseNameInput, {
       index: 1,
       row: 1,
@@ -349,7 +349,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       width: trimPreviewBounds?.width,
       height: trimPreviewBounds?.height,
     });
-    outputPreview = `${trimName}.${ext}${trim.saveJson ? ` + ${renderNamePreview("{nome}", baseNameInput)}_posicoes.json` : ""}`;
+    outputPreview = `${trimName}.${ext}${trim.saveJson ? ` + ${renderNamePreview("{name}", baseNameInput)}_posicoes.json` : ""}`;
     canConfirm = Boolean(image && effectiveOutputDir && !isExporting && trimPreviewBounds);
   } else if (isMultiArea) {
     const activePreviewArea = areas[safePreviewIndex];

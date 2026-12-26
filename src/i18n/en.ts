@@ -257,7 +257,6 @@ export const en: Record<TranslationKey, string> = {
   "prefs.bg.white": "White",
 
   "prefs.uiScale": "Interface size",
-  "prefs.uiScaleHint": "Adjustable between 85% and 135% (default 100%).",
 
   "prefs.outputDirMode": "Default output folder",
   "prefs.outputDir.last": "Last used folder",
@@ -268,8 +267,18 @@ export const en: Record<TranslationKey, string> = {
   "prefs.outputFormat": "Default output format",
   "prefs.jpegQuality": "JPEG quality",
   "prefs.namePattern": "Output filename pattern",
-  "prefs.namePatternHint": "Tokens: {nome}/{name}, {indice}/{index}, {linha}/{row}, {coluna}/{col}, {largura}/{width}, {altura}/{height}",
-  "prefs.namePatternExample": "Example: {example}",
+  "prefs.namePatternHint": "Combine free text and tokens (e.g. {name}_{width}x{height}). Batches with multiple files always get an index.",
+  "prefs.token.name": "Base file name",
+  "prefs.token.index": "Sequential number (001, 002...)",
+  "prefs.token.row": "Sprite grid row (01, 02...)",
+  "prefs.token.col": "Sprite grid column (01, 02...)",
+  "prefs.token.width": "Crop width in pixels",
+  "prefs.token.height": "Crop height in pixels",
+  "prefs.previewSingle": "Single:",
+  "prefs.previewMulti": "Multiple:",
+  "prefs.patternWarnUnknown": "Unknown token: {tokens}",
+  "prefs.patternWarnBraces": "Unbalanced { } braces in pattern.",
+  "prefs.patternWarnChars": "Invalid characters will be removed when saving.",
   "prefs.openFolderAfterExport": "Open output folder after exporting",
 
   // Shortcuts modal
