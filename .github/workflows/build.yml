@@ -51,6 +51,8 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
             patchelf
 
       - name: Install npm dependencies
@@ -103,7 +105,7 @@ jobs:
           draft: true
           generate_release_notes: true
           files: |
-            release-artifacts/*.deb
-            release-artifacts/*.AppImage
-            release-artifacts/*.exe
-            release-artifacts/*.msi
+            release-artifacts/**/*.deb
+            release-artifacts/**/*.AppImage
+            release-artifacts/**/*.exe
+            release-artifacts/**/*.msi
