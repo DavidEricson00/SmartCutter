@@ -36,6 +36,7 @@ import {
   screenToImagePoint,
 } from "../tools/rectangle/rectMath";
 import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
+import { MipmapPyramid } from "./imageMipmap";
 
 interface ImageCanvasProps {
   onOpenImageDialog: () => void;
@@ -139,6 +140,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const t = useT();
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
+  const layerRef = useRef<Konva.Layer>(null);
 
   const image = useEditorStore((s) => s.image);
   const transparencyBg = useEditorStore((s) => s.preferences.transparencyBg);
@@ -313,6 +315,37 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       cancelled = true;
     };
   }, [image]);
+
+  const mipmapPyramid = useMemo(
+    () => (htmlImage ? new MipmapPyramid(htmlImage) : null),
+    [htmlImage]
+  );
+
+  useEffect(() => {
+    return () => {
+      mipmapPyramid?.dispose();
+    };
+  }, [mipmapPyramid]);
+
+  // Keep Canvas 2D smoothing quality at "high" when smoothing is enabled
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    const rawCtx = layer.getContext()._context as CanvasRenderingContext2D | undefined;
+    if (rawCtx && "imageSmoothingQuality" in rawCtx) {
+      rawCtx.imageSmoothingQuality = "high";
+    }
+    layer.batchDraw();
+  }, [pixelArtMode, viewportSize, image]);
+
+  const devicePixelRatio =
+    typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+
+  const displayImage = useMemo(() => {
+    if (!htmlImage) return null;
+    if (!mipmapPyramid) return htmlImage;
+    return mipmapPyramid.getSourceForScale(zoom * devicePixelRatio, pixelArtMode);
+  }, [htmlImage, mipmapPyramid, zoom, devicePixelRatio, pixelArtMode]);
 
   const orientedSize = useMemo(
     () => (image ? getOrientedSize(image.width, image.height, rotation) : null),
@@ -683,7 +716,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setCursorPos(null)}
         >
-          <Layer imageSmoothingEnabled={!pixelArtMode}>
+          <Layer ref={layerRef} imageSmoothingEnabled={!pixelArtMode}>
             <Group x={stagePos.x} y={stagePos.y} scaleX={zoom} scaleY={zoom}>
               {/* Transparency checkerboard */}
               <KonvaRect
@@ -698,7 +731,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
               />
 
               {/* Original image with lossless rotation and flips */}
-              {htmlImage && (
+              {displayImage && (
                 <Group
                   x={flipGroup.x}
                   y={flipGroup.y}
@@ -706,9 +739,11 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                   scaleY={flipGroup.scaleY}
                 >
                   <KonvaImage
-                    image={htmlImage}
+                    image={displayImage}
                     x={placement.x}
                     y={placement.y}
+                    width={image.width}
+                    height={image.height}
                     rotation={placement.rotation}
                     perfectDrawEnabled={false}
                   />
