@@ -324,6 +324,14 @@ pub fn run() {
         .manage(LaunchFiles(Mutex::new(initial_files)))
         .manage(AppClipboard::default())
         .manage(ExportCancelState::default())
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    let _ = window.set_icon(icon);
+                }
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let files = extract_image_args(argv);
             if !files.is_empty() {
