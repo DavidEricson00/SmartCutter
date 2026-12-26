@@ -63,11 +63,11 @@ Full image editors are great for drawing and retouching, but slow when you only 
 
 Download the installer for your platform from the Releases page:
 
-- [TODO: add direct link to the GitHub Releases page]
+- [GitHub Releases](https://github.com/DavidEricson00/SmartCutter/releases)
 - **Linux:** `.AppImage` and `.deb`
 - **Windows:** `.exe` (NSIS) and `.msi` *(unsigned builds may trigger a Windows SmartScreen warning)*
 
-> **Status:** version `0.1.0` in development. [TODO: update version and verified OS compatibility after testing installers on Linux and Windows]
+> **Status:** version `0.1.0` initial public release. Linux and Windows installers are built automatically via GitHub Actions.
 
 ## Building from source
 
@@ -76,13 +76,13 @@ Download the installer for your platform from the Releases page:
 - **Rust** (stable toolchain via `rustup`)
 - **Linux (Debian/Ubuntu):**
   ```bash
-  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
   ```
 - **Windows:** Microsoft C++ Build Tools and WebView2 (pre-installed on Windows 10/11).
 
 ### Development and tests
 ```bash
-git clone [TODO: GitHub repository URL]
+git clone https://github.com/DavidEricson00/SmartCutter.git
 cd SmartCutter
 npm install
 
@@ -114,6 +114,7 @@ SmartCutter/
 ├── src-tauri/              # Native core (Rust + Tauri 2)
 │   ├── icons/              # Application icons
 │   └── src/
+│       ├── clipboard.rs    # OS clipboard (file list and RGBA image)
 │       ├── export/         # Cropping, formats (PNG/WebP/JPEG), and naming
 │       ├── formats/        # File inspection and EXIF orientation
 │       ├── sprite/         # Sprite sheet layout and export
