@@ -51,9 +51,72 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   fixedOutputDir: "",
   outputFormat: "png",
   jpegQuality: DEFAULT_JPEG_QUALITY,
-  namePattern: "{nome}",
+  namePattern: "{name}",
   openFolderAfterExport: false,
 };
+
+export const VALID_NAME_TOKENS = [
+  "name",
+  "index",
+  "row",
+  "col",
+  "width",
+  "height",
+] as const;
+
+export type NameToken = (typeof VALID_NAME_TOKENS)[number];
+
+export interface NamePatternValidation {
+  unknownTokens: string[];
+  hasUnbalancedBraces: boolean;
+  hasInvalidChars: boolean;
+}
+
+export function validateNamePattern(pattern: string): NamePatternValidation {
+  const unknownTokens: string[] = [];
+  const validSet = new Set<string>(VALID_NAME_TOKENS);
+  let hasUnbalancedBraces = false;
+
+  // Check balanced braces and extract tokens
+  let depth = 0;
+  let tokenStart = -1;
+  let withoutTokens = "";
+
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "{") {
+      if (depth > 0) hasUnbalancedBraces = true;
+      depth += 1;
+      tokenStart = i + 1;
+    } else if (ch === "}") {
+      if (depth === 0) {
+        hasUnbalancedBraces = true;
+      } else {
+        const token = pattern.slice(tokenStart, i);
+        if (!validSet.has(token) && !unknownTokens.includes(`{${token}}`)) {
+          unknownTokens.push(`{${token}}`);
+        }
+        depth -= 1;
+        tokenStart = -1;
+      }
+    } else if (depth === 0) {
+      withoutTokens += ch;
+    }
+  }
+  if (depth !== 0) {
+    hasUnbalancedBraces = true;
+  }
+
+  // Free text outside tokens: allow letters (including accents), digits, spaces, _ and -
+  const stripped = withoutTokens.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const hasInvalidChars = /[^A-Za-z0-9_\-\s]/.test(stripped);
+
+  return {
+    unknownTokens,
+    hasUnbalancedBraces,
+    hasInvalidChars,
+  };
+}
 
 const STORAGE_PREFS_KEY = "smart-cutter.preferences";
 
@@ -172,25 +235,16 @@ export function renderNamePreview(
   }
 
   const hasIdx =
-    trimmed.includes("{indice}") ||
     trimmed.includes("{index}") ||
-    trimmed.includes("{linha}") ||
     trimmed.includes("{row}") ||
-    trimmed.includes("{coluna}") ||
     trimmed.includes("{col}");
 
   const replacements: Array<[string, string]> = [
-    ["{nome}", cleanBase],
     ["{name}", cleanBase],
-    ["{indice}", String(idx ?? 1).padStart(3, "0")],
     ["{index}", String(idx ?? 1).padStart(3, "0")],
-    ["{linha}", String(opts?.row ?? 1).padStart(2, "0")],
     ["{row}", String(opts?.row ?? 1).padStart(2, "0")],
-    ["{coluna}", String(opts?.col ?? 1).padStart(2, "0")],
     ["{col}", String(opts?.col ?? 1).padStart(2, "0")],
-    ["{largura}", String(opts?.width ?? 100)],
     ["{width}", String(opts?.width ?? 100)],
-    ["{altura}", String(opts?.height ?? 100)],
     ["{height}", String(opts?.height ?? 100)],
   ];
   let out = trimmed;

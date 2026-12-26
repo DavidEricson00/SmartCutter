@@ -255,7 +255,6 @@ export const ptBR = {
   "prefs.bg.white": "Branco",
 
   "prefs.uiScale": "Tamanho da interface",
-  "prefs.uiScaleHint": "Ajuste entre 85% e 135% (padrão 100%).",
 
   "prefs.outputDirMode": "Pasta de saída padrão",
   "prefs.outputDir.last": "Última pasta usada",
@@ -266,8 +265,18 @@ export const ptBR = {
   "prefs.outputFormat": "Formato de saída padrão",
   "prefs.jpegQuality": "Qualidade JPEG",
   "prefs.namePattern": "Padrão de nome de saída",
-  "prefs.namePatternHint": "Variáveis: {nome}, {indice}, {linha}, {coluna}, {largura}, {altura}",
-  "prefs.namePatternExample": "Exemplo: {example}",
+  "prefs.namePatternHint": "Combine texto livre e variáveis (ex.: {name}_{width}x{height}). Em lotes com vários arquivos, o índice entra automaticamente.",
+  "prefs.token.name": "Nome base do arquivo",
+  "prefs.token.index": "Número sequencial (001, 002...)",
+  "prefs.token.row": "Linha da grade de sprites (01, 02...)",
+  "prefs.token.col": "Coluna da grade de sprites (01, 02...)",
+  "prefs.token.width": "Largura do recorte em pixels",
+  "prefs.token.height": "Altura do recorte em pixels",
+  "prefs.previewSingle": "1 arquivo:",
+  "prefs.previewMulti": "Vários:",
+  "prefs.patternWarnUnknown": "Variável desconhecida: {tokens}",
+  "prefs.patternWarnBraces": "Chaves { } desbalanceadas no padrão.",
+  "prefs.patternWarnChars": "Caracteres inválidos serão removidos ao salvar.",
   "prefs.openFolderAfterExport": "Abrir pasta de destino após exportar",
 
   // Shortcuts modal

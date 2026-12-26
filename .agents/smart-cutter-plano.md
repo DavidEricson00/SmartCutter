@@ -125,7 +125,7 @@ Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e
 - **Preferências (`Editar > Preferências...`, `Ctrl+,`):** janela com abas laterais (Geral, Aparência, Exportação), aplicação ao vivo e botão "Restaurar padrões":
   - **Geral:** idioma (`Sistema`, `Português`, `English`; padrão `Sistema`, fallback `English`), confirmar ao fechar com alterações, política de área salva em tamanho diferente (`Perguntar sempre`, `Manter pixels`, `Escalar`), zoom ao abrir imagem (`Ajustar à tela`, `100%`).
   - **Aparência:** tema (`Sistema`, `Escuro`, `Claro`; padrão `Sistema`), fundo de transparência (`Quadriculado escuro`, `Quadriculado claro`, `Preto`, `Branco`), tamanho da interface (`85%` a `135%`, padrão `100%`).
-  - **Exportação:** pasta de saída padrão (`Última usada`, `Mesma da imagem`, `Pasta fixa`), formato padrão (`PNG`, `WebP sem perdas`, `JPEG` com qualidade e aviso), padrão de nome de saída (`{nome}`, `{indice}`, `{linha}`, `{coluna}`, `{largura}x{altura}`), abrir pasta após exportar.
+  - **Exportação:** pasta de saída padrão (`Última usada`, `Mesma da imagem`, `Pasta fixa`), formato padrão (`PNG`, `WebP sem perdas`, `JPEG` com qualidade e aviso), padrão de nome de saída (`{name}`, `{index}`, `{row}`, `{col}`, `{width}`, `{height}`), abrir pasta após exportar.
 - **Atalhos (`Ajuda > Atalhos`, `F1`):** janela somente de consulta com todos os atalhos de teclado e gestos do mouse.
 
 ## 5. Atalhos
@@ -186,7 +186,7 @@ smart-cutter/
 - [ ] Colar imagem da área de transferência (`Ctrl+V`).
 - [x] Preferências (`Editar > Preferências`, `Ctrl+,`) com tema (`Sistema`/`Escuro`/`Claro`), idioma (`Sistema`/`Português`/`English` via arquivos de tradução), fundo de transparência, tamanho da interface, pasta padrão, confirmação ao fechar, área salva em tamanho diferente, zoom ao abrir, abrir pasta após exportar e restaurar padrões.
 - [x] Formatos de saída: PNG, WebP sem perdas e JPEG (com qualidade e aviso).
-- [x] Padrão de nomes configurável (`{nome}`, `{indice}`, `{linha}`, `{coluna}`, `{largura}x{altura}`).
+- [x] Padrão de nomes configurável (`{name}`, `{index}`, `{row}`, `{col}`, `{width}`, `{height}`), com texto livre, botões de inserção, prévia ao vivo e índice automático em lotes com vários arquivos.
 - [x] Janela de consulta de atalhos (`Ajuda > Atalhos`, `F1`).
 - [ ] Verificar tema e idioma do sistema no Windows e no Linux na janela real *(depende de teste manual nos dois sistemas)*.
 - [ ] "Abrir com Smart Cutter" no botão direito do Windows e do Linux *(depende de teste manual nos dois sistemas)*.

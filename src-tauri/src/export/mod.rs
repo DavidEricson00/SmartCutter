@@ -611,7 +611,8 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
     let mut exported_files = Vec::new();
     let mut skipped = Vec::new();
 
-    for item in &recipe.items {
+    let is_multi_batch = recipe.items.len() > 1;
+    for (batch_pos, item) in recipe.items.iter().enumerate() {
         let src_path = Path::new(&item.source_path);
         let file_name = src_path
             .file_name()
@@ -693,10 +694,13 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("corte");
+        let effective_index = item
+            .area_index
+            .or(if is_multi_batch { Some((batch_pos + 1) as u32) } else { None });
         let base_name = naming::render_name_template(
             recipe.name_pattern.as_deref(),
             stem,
-            item.area_index,
+            effective_index,
             None,
             None,
             cropped.width(),
@@ -1459,7 +1463,7 @@ mod tests {
             height: 8,
             output_format: OutputFormat::Webp,
             jpeg_quality: 90,
-            name_pattern: Some("{nome}_{largura}x{altura}".to_string()),
+            name_pattern: Some("{name}_{width}x{height}".to_string()),
         };
         let webp_res = crop_and_export_png(&webp_recipe).unwrap();
         assert_eq!(webp_res.file_name, "Heroi_10x8.webp");
@@ -1475,7 +1479,7 @@ mod tests {
         let jpg_recipe = CropRecipe {
             output_format: OutputFormat::Jpeg,
             jpeg_quality: 85,
-            name_pattern: Some("{nome}_foto".to_string()),
+            name_pattern: Some("{name}_foto".to_string()),
             ..webp_recipe
         };
         let jpg_res = crop_and_export_png(&jpg_recipe).unwrap();
