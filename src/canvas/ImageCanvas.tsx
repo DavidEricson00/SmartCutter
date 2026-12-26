@@ -3,6 +3,7 @@ import {
   Group,
   Image as KonvaImage,
   Layer,
+  Line,
   Rect as KonvaRect,
   Stage,
   Text as KonvaText,
@@ -141,7 +142,23 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
   const image = useEditorStore((s) => s.image);
   const transparencyBg = useEditorStore((s) => s.preferences.transparencyBg);
   const themePref = useEditorStore((s) => s.preferences.theme);
-  const isLightTheme = resolveTheme(themePref) === "light";
+  const pixelArtMode = useEditorStore((s) => s.pixelArtMode);
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : true
+  );
+
+  useEffect(() => {
+    if (themePref !== "system" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    setSystemDark(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [themePref]);
+
+  const isLightTheme = resolveTheme(themePref, systemDark) === "light";
   const activeTool = useEditorStore((s) => s.activeTool);
   const rotation = useEditorStore((s) => s.rotation);
   const flipH = useEditorStore((s) => s.flipH);
@@ -646,7 +663,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
             >
               {t("canvas.emptyOpen")}
             </button>
-            <span className="empty-formats">PNG, JPEG, WebP, BMP, TIFF, GIF</span>
+            <span className="empty-formats">PNG, JPEG, WebP, BMP, TIFF, GIF, ICO</span>
           </div>
         </div>
       )}
@@ -664,7 +681,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
           onMouseMove={handleMouseMove}
           onMouseLeave={() => setCursorPos(null)}
         >
-          <Layer>
+          <Layer imageSmoothingEnabled={!pixelArtMode}>
             <Group x={stagePos.x} y={stagePos.y} scaleX={zoom} scaleY={zoom}>
               {/* Transparency checkerboard */}
               <KonvaRect
@@ -707,6 +724,49 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
                 listening={false}
                 perfectDrawEnabled={false}
               />
+
+              {/* Pixel grid overlay in Pixel Art Mode at high zoom (>= 600%) */}
+              {pixelArtMode && zoom >= 6 && (() => {
+                const startX = Math.max(0, Math.floor(-stagePos.x / zoom));
+                const endX = Math.min(
+                  orientedSize.width,
+                  Math.ceil((viewportSize.width - stagePos.x) / zoom)
+                );
+                const startY = Math.max(0, Math.floor(-stagePos.y / zoom));
+                const endY = Math.min(
+                  orientedSize.height,
+                  Math.ceil((viewportSize.height - stagePos.y) / zoom)
+                );
+                const lines: React.ReactNode[] = [];
+                const gridStroke = isLightTheme
+                  ? "rgba(0, 0, 0, 0.16)"
+                  : "rgba(255, 255, 255, 0.14)";
+                for (let x = startX; x <= endX; x++) {
+                  lines.push(
+                    <Line
+                      key={`px-x-${x}`}
+                      points={[x, startY, x, endY]}
+                      stroke={gridStroke}
+                      strokeWidth={1 / zoom}
+                      listening={false}
+                      perfectDrawEnabled={false}
+                    />
+                  );
+                }
+                for (let y = startY; y <= endY; y++) {
+                  lines.push(
+                    <Line
+                      key={`px-y-${y}`}
+                      points={[startX, y, endX, y]}
+                      stroke={gridStroke}
+                      strokeWidth={1 / zoom}
+                      listening={false}
+                      perfectDrawEnabled={false}
+                    />
+                  );
+                }
+                return <Group listening={false}>{lines}</Group>;
+              })()}
 
               {/* Dimmed backdrop when single rect selection is active */}
               {isRectOverlayVisible &&

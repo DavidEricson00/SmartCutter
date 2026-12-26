@@ -8,6 +8,8 @@ export const ptBR = {
   "menu.mainAria": "Menu principal",
 
   "menu.file.open": "Abrir imagem(ns)...",
+  "menu.file.paste": "Colar imagem",
+  "menu.file.closeImage": "Fechar imagem",
   "menu.file.export": "Exportar...",
   "menu.file.quickExport": "Exportação rápida",
   "menu.file.repeatLast": "Repetir último corte",
@@ -16,6 +18,7 @@ export const ptBR = {
 
   "menu.edit.undo": "Desfazer",
   "menu.edit.redo": "Refazer",
+  "menu.edit.copyCrop": "Copiar recorte selecionado",
   "menu.edit.selectAll": "Selecionar tudo",
   "menu.edit.clearSelection": "Limpar seleção",
   "menu.edit.keepArea": "Manter área ao trocar imagem",
@@ -27,6 +30,7 @@ export const ptBR = {
   "menu.image.flipH": "Inverter horizontal",
   "menu.image.flipV": "Inverter vertical",
 
+  "menu.view.pixelArt": "Modo pixel art",
   "menu.view.resetLayout": "Restaurar layout padrão",
 
   "menu.help.shortcuts": "Atalhos",
@@ -287,6 +291,9 @@ export const ptBR = {
   "shortcuts.section.mouse": "Gestos do mouse",
 
   "shortcuts.open": "Abrir imagem(ns)",
+  "shortcuts.paste": "Colar imagem da área de transferência",
+  "shortcuts.copyCrop": "Copiar recorte selecionado",
+  "shortcuts.closeImage": "Fechar imagem ativa",
   "shortcuts.export": "Abrir janela de exportação",
   "shortcuts.quickExport": "Exportação rápida",
   "shortcuts.repeat": "Repetir último corte",
@@ -364,6 +371,11 @@ export const ptBR = {
   "toast.batchSavedAppliedDetail": "Área salva aplicada em todas",
   "toast.noLastCrop": "Nenhum corte anterior para repetir",
   "toast.openImageFirst": "Abra uma imagem primeiro",
+  "toast.pastedImage": "Imagem colada da área de transferência",
+  "toast.pasteErr": "Não foi possível colar imagem",
+  "toast.copiedCrop": "Recorte copiado ({w}×{h} px)",
+  "toast.copyErr": "Erro ao copiar recorte",
+  "toast.selectToCopy": "Desenhe uma seleção para copiar",
 } as const;
 
 export type TranslationKey = keyof typeof ptBR;

@@ -163,6 +163,7 @@ const MAX_HISTORY = 50;
 const STORAGE_OUTPUT_DIR_KEY = "smart-cutter.outputDir";
 const STORAGE_SAVE_JSON_KEY = "smart-cutter.trimSaveJson";
 const STORAGE_SAVED_AREAS_KEY = "smart-cutter.savedAreas";
+const STORAGE_PIXEL_ART_KEY = "smart-cutter.pixelArtMode";
 
 function loadStoredString(key: string): string {
   try {
@@ -405,6 +406,7 @@ interface EditorState {
   preferences: AppPreferences;
   preferencesModalOpen: boolean;
   shortcutsModalOpen: boolean;
+  pixelArtMode: boolean;
   closeQueue: CloseQueueState | null;
   isExporting: boolean;
   toast: ToastMessage | null;
@@ -468,6 +470,7 @@ interface EditorState {
   resetPreferences: () => void;
   setPreferencesModalOpen: (open: boolean) => void;
   setShortcutsModalOpen: (open: boolean) => void;
+  setPixelArtMode: (enabled: boolean) => void;
   setExporting: (exporting: boolean) => void;
   setToast: (toast: ToastMessage | null) => void;
 }
@@ -514,6 +517,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   preferences: INITIAL_PREFERENCES,
   preferencesModalOpen: false,
   shortcutsModalOpen: false,
+  pixelArtMode: loadStoredString(STORAGE_PIXEL_ART_KEY) === "true",
   closeQueue: null,
   isExporting: false,
   toast: INITIAL_TOAST,
@@ -1575,6 +1579,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ preferencesModalOpen }),
 
   setShortcutsModalOpen: (shortcutsModalOpen) => set({ shortcutsModalOpen }),
+
+  setPixelArtMode: (pixelArtMode) => {
+    saveStoredString(STORAGE_PIXEL_ART_KEY, String(pixelArtMode));
+    set({ pixelArtMode });
+  },
 
   setExporting: (isExporting) => set({ isExporting }),
   setToast: (toast) => set({ toast }),

@@ -8,6 +8,8 @@ Aplicativo desktop para recortar e exportar imagens já editadas em outro progra
 
 **Plataformas:** Windows e Linux. macOS pode vir depois.
 
+**Licença:** MIT (software livre).
+
 ### Princípios
 1. O arquivo original nunca é alterado.
 2. Nenhuma recompressão com perda sem o usuário escolher.
@@ -15,10 +17,10 @@ Aplicativo desktop para recortar e exportar imagens já editadas em outro progra
 4. Toda alteração nas áreas de recorte pode ser desfeita.
 
 ### Fora do escopo
-Edição de imagem: pintura, apagar pixels, remoção de fundo, camadas editáveis, filtros, ajustes de cor e seleções livres/orgânicas (elipse, laço, varinha, somar/subtrair, inverter, expandir, contrair e suavizar). O app é exclusivamente para recortar e exportar.
+Edição de imagem: pintura, apagar pixels, remoção de fundo, camadas editáveis, filtros, ajustes de cor, detecção automática de sprites e seleções livres/orgânicas (elipse, laço, varinha, somar/subtrair, inverter, expandir, contrair e suavizar). O app é exclusivamente para recortar e exportar.
 
 ### Foco e prioridade
-A edição já é feita em outros programas. O diferencial do Smart Cutter é a **rapidez para recortar e exportar**: áreas salvas, vários recortes, lote, sprite sheet, menor área e nomes automáticos.
+A edição já é feita em outros programas. O diferencial do Smart Cutter é a **rapidez para recortar e exportar**: áreas salvas, vários recortes, lote, sprite sheet, menor área, clipboard (`Ctrl+V` / `Ctrl+C`) e nomes automáticos.
 
 ## 2. Tecnologia
 
@@ -28,14 +30,14 @@ A edição já é feita em outros programas. O diferencial do Smart Cutter é a 
 | Interface | React + TypeScript + Vite | Produtividade e manutenção simples |
 | Visualização | Konva (Canvas) | Zoom, rotação, espelhamento e áreas retangulares |
 | Estado | Zustand | Simples, bom para histórico |
-| Processamento | Rust (crate `image`) | Exporta direto dos pixels originais |
+| Processamento | Rust (crates `image` e `arboard`) | Exporta direto dos pixels originais e integra clipboard |
 | Testes | Vitest e `cargo test` | Interface e núcleo |
 
 ### Regra de arquitetura
-O Canvas serve **só para visualizar**. Ele pode alterar cores de pixels semitransparentes. Por isso, a interface envia ao Rust apenas as instruções (retângulos, rotação, espelhamento), e o Rust aplica tudo sobre o arquivo original (inclusive na prévia de exportação).
+O Canvas serve **só para visualizar**. Ele pode alterar cores de pixels semitransparentes. Por isso, a interface envia ao Rust apenas as instruções (retângulos, rotação, espelhamento), e o Rust aplica tudo sobre o arquivo original (inclusive na prévia de exportação e na cópia para a área de transferência).
 
 ```
-Interface (TS)  →  receita de corte (JSON)  →  Núcleo (Rust)  →  arquivos
+Interface (TS)  →  receita de corte (JSON)  →  Núcleo (Rust)  →  arquivos / clipboard
 ```
 
 No Linux, o Tauri usa o WebKitGTK.
@@ -44,33 +46,35 @@ No Linux, o Tauri usa o WebKitGTK.
 
 | Formato | Entrada | Saída | Status |
 |---|---|---|---|
-| PNG | sim | sim (padrão) | Implementado |
-| JPEG | sim | sim, com qualidade e aviso | Pendente (Passo 4) |
-| WebP | sim | sim, sem perdas | Pendente (Passo 4) |
-| BMP, TIFF | sim | sim | Entrada implementada / Saída pendente |
-| GIF | primeiro quadro | não | Entrada implementada |
-| ICO | sim | não | Pendente (Passo 4) |
+| PNG | sim | sim (padrão, sem perdas) | Implementado |
+| WebP | sim | sim (sem perdas) | Implementado |
+| JPEG | sim | sim (com qualidade e aviso) | Implementado |
+| BMP, TIFF | sim | não | Implementado (entrada) |
+| GIF | primeiro quadro | não | Implementado (entrada) |
+| ICO | sim | não | Implementado (entrada) |
 
 ### Qualidade
 - Se houver transparência, exportar em PNG ou WebP sem perdas.
-- Respeitar a orientação EXIF de fotos (pendente).
+- Orientação EXIF de fotos aplicada automaticamente ao abrir e exportar.
 - Girar em 90°, 180° e 270° e espelhar horizontal/vertical não alteram pixels.
 
 ## 4. Recursos
 
 ### 4.1 Visualização
-- Abrir por arrastar (um ou vários arquivos) e pelo diálogo (`Ctrl+O`).
-- Colar imagem da área de transferência (`Ctrl+V`) — **pendente**.
-- Várias imagens abertas ao mesmo tempo, com miniaturas reordenáveis.
+- Abrir por arrastar (um ou vários arquivos), diálogo (`Ctrl+O`), colar imagem (`Ctrl+V`) e "Abrir com Smart Cutter" pelo sistema.
+- Várias imagens abertas ao mesmo tempo, com miniaturas reordenáveis e fechamento rápido (`Ctrl+W`).
 - Zoom no ponto do mouse, ajustar à tela e 100%.
 - Mover com `Espaço + arrastar`, clique do meio ou ferramenta Mover (`H`).
 - Girar em 90° e espelhar horizontal/vertical.
+- Modo pixel art (`Exibir > Modo pixel art`): sem suavização no zoom e grade de pixels em zoom alto.
+- Fundo de transparência configurável (quadriculado escuro, quadriculado claro, preto ou branco).
+- Divisórias arrastáveis (barra de ferramentas e faixa de miniaturas) com persistência e `Exibir > Restaurar layout padrão`.
 - Posição do cursor e tamanho da seleção sempre visíveis.
-- **Em avaliação:** modo pixel art (sem suavização e grade de pixels em zoom alto) e fundo configurável (quadriculado, claro ou escuro).
 
 ### 4.2 Seleção retangular e áreas numeradas
 - Seleção retangular com campos numéricos arrastáveis para X, Y, largura e altura.
 - Vários recortes numerados (`+ Área`), alternância por clique ou pílulas e exclusão da área ativa com `Delete`.
+- Copiar recorte selecionado para a área de transferência (`Ctrl+C`; com múltiplos recortes, copia apenas o ativo).
 - Desfazer (`Ctrl+Z`) e refazer (`Ctrl+Y`) das áreas de recorte (atalhos e menu `Editar`).
 - Manter área ao trocar de imagem.
 
@@ -100,7 +104,7 @@ Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e
 - Biblioteca interna no menu `Editar > Áreas salvas` (salvar, aplicar, aplicar em todas, renomear inline, excluir com confirmação) e persistência entre sessões.
 - Salvar e carregar área em JSON pelos menus (`Arquivo`) e pelo modal de Áreas salvas.
 - Guarda nome, conjunto de retângulos, posição, tamanho e dimensões da imagem de origem.
-- Em imagem de tamanho diferente, pergunta: manter pixels ou escalar (com opção de aplicar a todo o lote).
+- Em imagem de tamanho diferente, pergunta (ou segue a política escolhida em Preferências): manter pixels ou escalar.
 - Compatibilidade: áreas salvas antigas com formas removidas são ignoradas sem quebrar o app, exibindo aviso.
 
 ### 4.5 Sprite sheet
@@ -110,22 +114,20 @@ Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e
 - Ignorar células vazias, exibindo a quantidade real de arquivos antes de exportar.
 - Exportar tudo de uma vez para uma subpasta.
 - Avisar quando a imagem não for divisível pela célula.
-- **Em avaliação:** detecção automática de sprites por transparência.
 
 ### 4.6 Agilidade e exportação
-- **Exportar (`Ctrl+E`):** janela com pasta, nome, carrossel de prévia gerado pelo Rust e botão com contagem total.
+- **Exportar (`Ctrl+E`):** janela com pasta, nome, formato (`PNG`, `WebP sem perdas`, `JPEG` com qualidade e aviso), carrossel de prévia gerado pelo Rust e botão com contagem total.
 - **Exportação rápida (`Ctrl+Shift+E`):** exporta direto com as últimas opções.
 - **Repetir o último corte (`Ctrl+R`):** aplica a mesma ação à imagem atual e exporta.
 - **Exportar em todas:** aplica a seleção atual em todas as imagens abertas, respeitando rotação/espelhamento de cada uma e ignorando (com aviso) as que não couberem.
-- **Confirmação ao fechar:** fila por imagem pendente ("Exportar", "Descartar", "Descartar todas", "Cancelar").
-- **Pendente:** escolha de formato de saída (`PNG`, `WebP`, `JPEG`), padrão de nomes configurável (`{nome}_{indice}`, `{nome}_{linha}_{coluna}`, `{largura}x{altura}`) e "Abrir com Smart Cutter" no botão direito do sistema.
-- Tratamento do nome: sem acentos, espaços viram `_`, caracteres inválidos removidos, índices com zeros à esquerda (`001`) e proteção contra sobrescrever arquivos existentes.
+- **Confirmação ao fechar:** fila por imagem pendente ("Exportar", "Descartar", "Descartar todas", "Cancelar"), configurável em Preferências.
+- **Padrão de nomes:** texto livre + variáveis `{name}`, `{index}`, `{row}`, `{col}`, `{width}`, `{height}`; todo lote com mais de um arquivo sempre recebe índice; sanitização sem acentos, espaços viram `_` e arquivo existente nunca é sobrescrito.
 
 ### 4.7 Preferências e ajuda
 - **Preferências (`Editar > Preferências...`, `Ctrl+,`):** janela com abas laterais (Geral, Aparência, Exportação), aplicação ao vivo e botão "Restaurar padrões":
-  - **Geral:** idioma (`Sistema`, `Português`, `English`; padrão `Sistema`, fallback `English`), confirmar ao fechar com alterações, política de área salva em tamanho diferente (`Perguntar sempre`, `Manter pixels`, `Escalar`), zoom ao abrir imagem (`Ajustar à tela`, `100%`).
-  - **Aparência:** tema (`Sistema`, `Escuro`, `Claro`; padrão `Sistema`), fundo de transparência (`Quadriculado escuro`, `Quadriculado claro`, `Preto`, `Branco`), tamanho da interface (`85%` a `135%`, padrão `100%`).
-  - **Exportação:** pasta de saída padrão (`Última usada`, `Mesma da imagem`, `Pasta fixa`), formato padrão (`PNG`, `WebP sem perdas`, `JPEG` com qualidade e aviso), padrão de nome de saída (`{name}`, `{index}`, `{row}`, `{col}`, `{width}`, `{height}`), abrir pasta após exportar.
+  - **Geral:** idioma (`Sistema`, `Português (Brasil)`, `English`; padrão `Sistema`, fallback `English`), confirmar ao fechar com alterações, política de área salva em tamanho diferente, zoom ao abrir imagem.
+  - **Aparência:** tema (`Sistema`, `Escuro`, `Claro`; padrão `Sistema`), fundo de transparência, tamanho da interface (`85%` a `135%`, padrão `100%`).
+  - **Exportação:** pasta de saída padrão (`Última usada`, `Mesma da imagem`, `Pasta fixa`), formato padrão (`PNG`, `WebP sem perdas`, `JPEG`), padrão de nome de saída (botões clicáveis, prévia ao vivo e validação), abrir pasta após exportar.
 - **Atalhos (`Ajuda > Atalhos`, `F1`):** janela somente de consulta com todos os atalhos de teclado e gestos do mouse.
 
 ## 5. Atalhos
@@ -135,7 +137,9 @@ Encontra o primeiro pixel visível em cima, embaixo, à esquerda e à direita, e
 | M / G / T / H | Retângulo, Grade de sprites, Menor área, Mover tela |
 | Espaço + arrastar | Mover tela temporariamente |
 | Ctrl+O | Abrir imagem(ns) |
-| Ctrl+V | Colar imagem *(pendente)* |
+| Ctrl+V | Colar imagem da área de transferência |
+| Ctrl+C | Copiar recorte selecionado |
+| Ctrl+W | Fechar imagem ativa |
 | Ctrl+A / Esc | Selecionar tudo / Limpar seleção |
 | Delete | Excluir área selecionada |
 | Ctrl+Z / Ctrl+Y | Desfazer / Refazer áreas |
@@ -151,6 +155,7 @@ smart-cutter/
 ├── src/                  # interface
 │   ├── canvas/
 │   ├── components/
+│   ├── i18n/             # pt-BR e en
 │   ├── tools/            # rectangle e sprite
 │   ├── panels/
 │   └── store/
@@ -159,7 +164,7 @@ smart-cutter/
 │   ├── trim/
 │   ├── sprite/
 │   └── export/
-└── .github/workflows/    # builds automáticos (pendente)
+└── .github/workflows/    # build, testes e rascunho de release em tags v*
 ```
 
 ## 7. Passo a passo de implementação
@@ -170,31 +175,25 @@ smart-cutter/
 - [x] Teste automatizado compara pixels exportados com os do original (idênticos, original intacto, incluindo rotação + espelhamento).
 - [x] Teste automatizado confirma que exportar duas vezes não sobrescreve o primeiro arquivo.
 - [ ] Verificar instalação e abertura no Windows e no Linux *(depende de teste manual / instalador)*.
-- [x] Verificar Shift e Alt nas alças e fluidez com imagem 8000×8000 na janela real do Linux e do Windows *(depende de teste manual)*.
+- [ ] Verificar Shift e Alt nas alças e fluidez com imagem 8000×8000 na janela real do Linux e do Windows *(depende de teste manual)*.
 
 ### Passo 2: sprite sheet, menor área e área fixa
 - [x] Grade de sprites compacta (célula ou colunas/linhas, "Avançado", ignorar vazias com contagem real, Limpar, aviso de sobra e subpasta). Teste automatizado verifica folha 16×64 com células 16×16 gerando 4 arquivos exatos.
 - [x] Menor área (limiar de opacidade, margem, prévia do limite e JSON opcional). Verificado por testes Rust.
-- [x] Menu superior estilo Adobe (`Arquivo`, `Editar`, `Imagem`, `Exibir`), divisórias arrastáveis com persistência (barra de ferramentas e faixa de miniaturas) e `Exibir > Restaurar layout padrão`, janela de Exportar (`Ctrl+E`) com prévia Rust, exportação rápida (`Ctrl+Shift+E`), "Manter área", miniaturas reordenáveis, fila de confirmação ao fechar, "Exportar em todas" e Salvar/Carregar área em JSON. Verificado por testes Vitest e Rust.
+- [x] Menu superior estilo Adobe (`Arquivo`, `Editar`, `Imagem`, `Exibir`, `Ajuda`), divisórias arrastáveis com persistência e `Exibir > Restaurar layout padrão`, janela de Exportar (`Ctrl+E`) com prévia Rust, exportação rápida (`Ctrl+Shift+E`), "Manter área", miniaturas reordenáveis, fila de confirmação ao fechar, "Exportar em todas" e Salvar/Carregar área em JSON. Verificado por testes Vitest e Rust.
 
 ### Passo 3: áreas salvas, múltiplos recortes e repetição
 - [x] Biblioteca interna de áreas salvas (salvar conjuntos, aplicar, aplicar em todas, renomear inline, excluir com confirmação, persistência) e compatibilidade com JSON legado/formas removidas ignoradas com aviso. Verificado por testes Vitest e Rust.
 - [x] Perguntar entre manter pixels ou escalar em imagens de tamanho diferente (incluindo aplicar a todo o lote).
 - [x] Vários recortes numerados com carrossel na exportação, desfazer/refazer de áreas (`Ctrl+Z`/`Ctrl+Y`), `Delete` excluindo área ativa e `Ctrl+R` repetindo o último corte. Verificado por testes Vitest e Rust.
 
-### Passo 4: saída rápida, formatos, preferências e publicação *(em andamento)*
-- [ ] Colar imagem da área de transferência (`Ctrl+V`).
-- [x] Preferências (`Editar > Preferências`, `Ctrl+,`) com tema (`Sistema`/`Escuro`/`Claro`), idioma (`Sistema`/`Português`/`English` via arquivos de tradução), fundo de transparência, tamanho da interface, pasta padrão, confirmação ao fechar, área salva em tamanho diferente, zoom ao abrir, abrir pasta após exportar e restaurar padrões.
-- [x] Formatos de saída: PNG, WebP sem perdas e JPEG (com qualidade e aviso).
-- [x] Padrão de nomes configurável (`{name}`, `{index}`, `{row}`, `{col}`, `{width}`, `{height}`), com texto livre, botões de inserção, prévia ao vivo e índice automático em lotes com vários arquivos.
-- [x] Janela de consulta de atalhos (`Ajuda > Atalhos`, `F1`).
-- [ ] Verificar tema e idioma do sistema no Windows e no Linux na janela real *(depende de teste manual nos dois sistemas)*.
-- [ ] "Abrir com Smart Cutter" no botão direito do Windows e do Linux *(depende de teste manual nos dois sistemas)*.
-- [ ] Instaladores (`.exe`, AppImage, `.deb`), workflow do GitHub Actions e README *(depende de build/teste em máquina limpa)*.
+### Passo 4: preferências, formatos, clipboard, modo pixel art e empacotamento
+- [x] Preferências (`Editar > Preferências`, `Ctrl+,`), temas claro/escuro/sistema, i18n (`pt-BR` e `en`), formatos `PNG` / `WebP sem perdas` / `JPEG` (com qualidade e aviso), padrão de nomes com botões clicáveis e validação, e `Ajuda > Atalhos` (`F1`). Verificado por testes Vitest e Rust.
+- [x] Colar imagem (`Ctrl+V`), copiar recorte selecionado (`Ctrl+C`), fechar imagem ativa (`Ctrl+W`), modo pixel art (`Exibir > Modo pixel art`), entrada `.ico` e orientação EXIF automática. Verificado por testes Vitest e Rust.
+- [x] Configuração de "Abrir com Smart Cutter" (`fileAssociations`, CLI args, `single-instance`), ícone próprio, `README.md` e GitHub Actions com rascunho de release em tags `v*`.
+- [ ] Testar tema/idioma do sistema, `Ctrl+V`/`Ctrl+C`, "Abrir com Smart Cutter" e instaladores na janela real do Linux e do Windows *(depende de teste manual nos dois sistemas)*.
 
-## 8. Em avaliação
-- Detecção automática de sprites por transparência.
-- Modo pixel art (sem suavização e grade de pixels em zoom alto) e fundo configurável (quadriculado, claro ou escuro).
-- Ímã nas bordas (seleção gruda nos pixels visíveis ou na grade).
-- Idioma da interface (só português ou também inglês).
-- Projeto de código aberto.
+## 8. Distribuição
+- GitHub Releases (rascunho criado automaticamente pelo GitHub Actions ao enviar tag `v*`; publicação manual).
+- Windows: instalador `.exe` (NSIS) e `.msi`. Sem assinatura digital, o SmartScreen exibe um alerta.
+- Linux: `.AppImage` e `.deb`.

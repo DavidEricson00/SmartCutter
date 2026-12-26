@@ -6,6 +6,9 @@ import { getOrientedSize } from "../tools/rectangle/rectMath";
 
 interface MenuBarProps {
   onOpenImages: () => void;
+  onPasteImage: () => void;
+  onCopyCrop: () => void;
+  onCloseActiveImage: () => void;
   onOpenExportModal: () => void;
   onQuickExport: () => void;
   onRepeatLastCrop: () => void;
@@ -17,6 +20,9 @@ type MenuId = "arquivo" | "editar" | "imagem" | "exibir" | "ajuda";
 
 export const MenuBar: React.FC<MenuBarProps> = ({
   onOpenImages,
+  onPasteImage,
+  onCopyCrop,
+  onCloseActiveImage,
   onOpenExportModal,
   onQuickExport,
   onRepeatLastCrop,
@@ -35,11 +41,13 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   const canUndo = useEditorStore((s) => s.canUndo);
   const canRedo = useEditorStore((s) => s.canRedo);
   const keepArea = useEditorStore((s) => s.keepArea);
+  const pixelArtMode = useEditorStore((s) => s.pixelArtMode);
 
   const setSelection = useEditorStore((s) => s.setSelection);
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
+  const setPixelArtMode = useEditorStore((s) => s.setPixelArtMode);
   const setSavedAreasModalOpen = useEditorStore((s) => s.setSavedAreasModalOpen);
   const setPreferencesModalOpen = useEditorStore((s) => s.setPreferencesModalOpen);
   const setShortcutsModalOpen = useEditorStore((s) => s.setShortcutsModalOpen);
@@ -103,6 +111,24 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 <span>{t("menu.file.open")}</span>
                 <span className="menu-shortcut">Ctrl+O</span>
               </button>
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(onPasteImage)}
+              >
+                <span>{t("menu.file.paste")}</span>
+                <span className="menu-shortcut">Ctrl+V</span>
+              </button>
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image}
+                onClick={() => runAndClose(onCloseActiveImage)}
+              >
+                <span>{t("menu.file.closeImage")}</span>
+                <span className="menu-shortcut">Ctrl+W</span>
+              </button>
+              <div className="menu-sep" />
               <button
                 type="button"
                 className="menu-action"
@@ -178,6 +204,16 @@ export const MenuBar: React.FC<MenuBarProps> = ({
               >
                 <span>{t("menu.edit.redo")}</span>
                 <span className="menu-shortcut">Ctrl+Y</span>
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-action"
+                disabled={!image || !selection}
+                onClick={() => runAndClose(onCopyCrop)}
+              >
+                <span>{t("menu.edit.copyCrop")}</span>
+                <span className="menu-shortcut">Ctrl+C</span>
               </button>
               <div className="menu-sep" />
               <button
@@ -300,6 +336,19 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           </button>
           {openMenu === "exibir" && (
             <div className="menu-dropdown" role="menu">
+              <button
+                type="button"
+                className="menu-action"
+                onClick={() => runAndClose(() => setPixelArtMode(!pixelArtMode))}
+              >
+                <span className="menu-check-label">
+                  <span className="menu-check-slot">
+                    {pixelArtMode && <Check size={12} />}
+                  </span>
+                  <span>{t("menu.view.pixelArt")}</span>
+                </span>
+              </button>
+              <div className="menu-sep" />
               <button
                 type="button"
                 className="menu-action"

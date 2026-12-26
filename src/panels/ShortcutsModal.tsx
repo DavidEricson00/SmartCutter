@@ -30,6 +30,9 @@ export const ShortcutsModal: React.FC = () => {
       title: t("shortcuts.section.file"),
       items: [
         { action: t("shortcuts.open"), keys: "Ctrl+O" },
+        { action: t("shortcuts.paste"), keys: "Ctrl+V" },
+        { action: t("shortcuts.copyCrop"), keys: "Ctrl+C" },
+        { action: t("shortcuts.closeImage"), keys: "Ctrl+W" },
         { action: t("shortcuts.export"), keys: "Ctrl+E" },
         { action: t("shortcuts.quickExport"), keys: "Ctrl+Shift+E" },
         { action: t("shortcuts.repeat"), keys: "Ctrl+R" },
