@@ -1,13 +1,5 @@
 import React from "react";
-import {
-  CircleDashed,
-  Grid3x3,
-  Hand,
-  Lasso,
-  Scan,
-  SquareDashed,
-  Wand2,
-} from "lucide-react";
+import { Grid3x3, Hand, Scan, SquareDashed } from "lucide-react";
 import { ActiveTool, useEditorStore } from "../store/useEditorStore";
 
 interface ToolDefinition {
@@ -25,24 +17,6 @@ const TOOLS: ToolDefinition[] = [
     icon: <SquareDashed size={17} strokeWidth={1.75} />,
   },
   {
-    id: "ellipse",
-    label: "Seleção Elíptica",
-    shortcut: "E",
-    icon: <CircleDashed size={17} strokeWidth={1.75} />,
-  },
-  {
-    id: "lasso",
-    label: "Laço",
-    shortcut: "L",
-    icon: <Lasso size={17} strokeWidth={1.75} />,
-  },
-  {
-    id: "wand",
-    label: "Varinha Mágica",
-    shortcut: "W",
-    icon: <Wand2 size={17} strokeWidth={1.75} />,
-  },
-  {
     id: "sprite",
     label: "Grade de Sprites",
     shortcut: "G",
@@ -57,7 +31,7 @@ const TOOLS: ToolDefinition[] = [
   {
     id: "hand",
     label: "Mover tela",
-    shortcut: "H",
+    shortcut: "H ou Espaço",
     icon: <Hand size={17} strokeWidth={1.75} />,
   },
 ];

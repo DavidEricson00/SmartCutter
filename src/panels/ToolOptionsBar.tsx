@@ -1,30 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  CircleDashed,
   Download,
-  Eraser,
   Grid3x3,
   Hand,
   Images,
-  Lasso,
   Maximize2,
   Plus,
   RotateCcw,
   Scan,
-  Scissors,
   SlidersHorizontal,
   SquareDashed,
   Trash2,
-  Wand2,
 } from "lucide-react";
 import { ScrubNumberInput } from "../components/ScrubNumberInput";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { clampRectToBounds, getOrientedSize } from "../tools/rectangle/rectMath";
-import {
-  makeRectArea,
-  resizeSelectionArea,
-} from "../tools/selection/selectionModel";
 import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
 
 interface ToolOptionsBarProps {
@@ -39,10 +30,6 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   const image = useEditorStore((s) => s.image);
   const images = useEditorStore((s) => s.images);
   const activeTool = useEditorStore((s) => s.activeTool);
-  const selectionMode = useEditorStore((s) => s.selectionMode);
-  const lassoMode = useEditorStore((s) => s.lassoMode);
-  const wand = useEditorStore((s) => s.wand);
-  const wandLoading = useEditorStore((s) => s.wandLoading);
   const rotation = useEditorStore((s) => s.rotation);
   const areas = useEditorStore((s) => s.areas);
   const activeAreaIndex = useEditorStore((s) => s.activeAreaIndex);
@@ -56,14 +43,9 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   const trimPreviewLoading = useEditorStore((s) => s.trimPreviewLoading);
 
   const setSelection = useEditorStore((s) => s.setSelection);
-  const setSelectionMode = useEditorStore((s) => s.setSelectionMode);
-  const setLassoMode = useEditorStore((s) => s.setLassoMode);
-  const updateWand = useEditorStore((s) => s.updateWand);
   const addCropArea = useEditorStore((s) => s.addCropArea);
   const selectCropArea = useEditorStore((s) => s.selectCropArea);
   const removeActiveCropArea = useEditorStore((s) => s.removeActiveCropArea);
-  const eraseActiveSelection = useEditorStore((s) => s.eraseActiveSelection);
-  const keepOnlyActiveSelection = useEditorStore((s) => s.keepOnlyActiveSelection);
   const setKeepArea = useEditorStore((s) => s.setKeepArea);
   const updateSprite = useEditorStore((s) => s.updateSprite);
   const resetSprite = useEditorStore((s) => s.resetSprite);
@@ -94,22 +76,13 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
     return computeSpriteGridPreview(orientedSize.width, orientedSize.height, sprite);
   }, [activeTool, orientedSize, sprite]);
 
-  const isSelectionTool =
-    activeTool === "rectangle" ||
-    activeTool === "ellipse" ||
-    activeTool === "lasso" ||
-    activeTool === "wand";
-
   const rectOutOfBounds = Boolean(
-    selection &&
-      !selection.inverted &&
-      orientedSize &&
-      !doesRectFitSize(selection, orientedSize)
+    selection && orientedSize && !doesRectFitSize(selection, orientedSize)
   );
 
   const updateRectField = (field: "x" | "y" | "width" | "height", val: number) => {
     if (!orientedSize) return;
-    const base = selection ?? makeRectArea({ x: 0, y: 0, width: 1, height: 1 });
+    const base = selection ?? { x: 0, y: 0, width: 1, height: 1 };
     const nextRect = clampRectToBounds(
       {
         x: field === "x" ? Math.max(0, val) : base.x,
@@ -119,7 +92,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
       },
       orientedSize
     );
-    setSelection(resizeSelectionArea(base, nextRect, orientedSize), true);
+    setSelection(nextRect, true);
   };
 
   const spriteFileCountLabel = () => {
@@ -135,169 +108,64 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
     return `${spritePreview.cells.length} arquivo(s)`;
   };
 
-  const selectionToolBadge = () => {
-    switch (activeTool) {
-      case "ellipse":
-        return (
-          <>
-            <CircleDashed size={14} />
-            <span>Elipse</span>
-          </>
-        );
-      case "lasso":
-        return (
-          <>
-            <Lasso size={14} />
-            <span>Laço</span>
-          </>
-        );
-      case "wand":
-        return (
-          <>
-            <Wand2 size={14} />
-            <span>Varinha</span>
-          </>
-        );
-      default:
-        return (
-          <>
-            <SquareDashed size={14} />
-            <span>Retângulo</span>
-          </>
-        );
-    }
-  };
-
   return (
     <div className="options-bar" role="toolbar" aria-label="Opções da ferramenta">
-      {isSelectionTool && (
+      {activeTool === "rectangle" && (
         <>
-          <div className="options-tool-badge">{selectionToolBadge()}</div>
-
-          <div className="bar-divider" />
-
-          <div className="segmented-toggle" role="group" aria-label="Modo de seleção">
-            <button
-              type="button"
-              className={`seg-btn${selectionMode === "replace" ? " is-active" : ""}`}
-              onClick={() => setSelectionMode("replace")}
-              title="Nova seleção"
-            >
-              Nova
-            </button>
-            <button
-              type="button"
-              className={`seg-btn${selectionMode === "add" ? " is-active" : ""}`}
-              onClick={() => setSelectionMode("add")}
-              title="Somar à seleção (Shift)"
-            >
-              Somar
-            </button>
-            <button
-              type="button"
-              className={`seg-btn${selectionMode === "subtract" ? " is-active" : ""}`}
-              onClick={() => setSelectionMode("subtract")}
-              title="Subtrair da seleção (Alt)"
-            >
-              Subtrair
-            </button>
+          <div className="options-tool-badge">
+            <SquareDashed size={14} />
+            <span>Retângulo</span>
           </div>
 
           <div className="bar-divider" />
 
-          {(activeTool === "rectangle" || activeTool === "ellipse") && (
-            <>
-              <div className="options-fields">
-                <ScrubNumberInput
-                  label="X"
-                  value={selection?.x ?? null}
-                  min={0}
-                  max={orientedSize ? orientedSize.width - 1 : 99999}
-                  disabled={!image}
-                  title="Posição X"
-                  onChange={(v) => updateRectField("x", v)}
-                />
-                <ScrubNumberInput
-                  label="Y"
-                  value={selection?.y ?? null}
-                  min={0}
-                  max={orientedSize ? orientedSize.height - 1 : 99999}
-                  disabled={!image}
-                  title="Posição Y"
-                  onChange={(v) => updateRectField("y", v)}
-                />
-                <ScrubNumberInput
-                  label="L"
-                  value={selection?.width ?? null}
-                  min={1}
-                  max={orientedSize?.width ?? 99999}
-                  disabled={!image}
-                  title="Largura"
-                  onChange={(v) => updateRectField("width", v)}
-                />
-                <ScrubNumberInput
-                  label="A"
-                  value={selection?.height ?? null}
-                  min={1}
-                  max={orientedSize?.height ?? 99999}
-                  disabled={!image}
-                  title="Altura"
-                  onChange={(v) => updateRectField("height", v)}
-                />
-              </div>
-              <label className="inline-check" title="Manter área ao trocar imagem">
-                <input
-                  type="checkbox"
-                  checked={keepArea}
-                  onChange={(e) => setKeepArea(e.target.checked)}
-                />
-                <span>Manter área</span>
-              </label>
-            </>
-          )}
+          <div className="options-fields">
+            <ScrubNumberInput
+              label="X"
+              value={selection?.x ?? null}
+              min={0}
+              max={orientedSize ? orientedSize.width - 1 : 99999}
+              disabled={!image}
+              title="Posição X"
+              onChange={(v) => updateRectField("x", v)}
+            />
+            <ScrubNumberInput
+              label="Y"
+              value={selection?.y ?? null}
+              min={0}
+              max={orientedSize ? orientedSize.height - 1 : 99999}
+              disabled={!image}
+              title="Posição Y"
+              onChange={(v) => updateRectField("y", v)}
+            />
+            <ScrubNumberInput
+              label="L"
+              value={selection?.width ?? null}
+              min={1}
+              max={orientedSize?.width ?? 99999}
+              disabled={!image}
+              title="Largura"
+              onChange={(v) => updateRectField("width", v)}
+            />
+            <ScrubNumberInput
+              label="A"
+              value={selection?.height ?? null}
+              min={1}
+              max={orientedSize?.height ?? 99999}
+              disabled={!image}
+              title="Altura"
+              onChange={(v) => updateRectField("height", v)}
+            />
+          </div>
 
-          {activeTool === "lasso" && (
-            <div className="segmented-toggle" role="group" aria-label="Modo do laço">
-              <button
-                type="button"
-                className={`seg-btn${lassoMode === "freehand" ? " is-active" : ""}`}
-                onClick={() => setLassoMode("freehand")}
-                title="Laço livre"
-              >
-                Livre
-              </button>
-              <button
-                type="button"
-                className={`seg-btn${lassoMode === "polygon" ? " is-active" : ""}`}
-                onClick={() => setLassoMode("polygon")}
-                title="Laço poligonal"
-              >
-                Poligonal
-              </button>
-            </div>
-          )}
-
-          {activeTool === "wand" && (
-            <>
-              <ScrubNumberInput
-                label="Tolerância"
-                value={wand.tolerance}
-                min={0}
-                max={255}
-                title="Tolerância de cor"
-                onChange={(v) => updateWand({ tolerance: v })}
-              />
-              <label className="inline-check" title="Apenas pixels conectados">
-                <input
-                  type="checkbox"
-                  checked={wand.contiguous}
-                  onChange={(e) => updateWand({ contiguous: e.target.checked })}
-                />
-                <span>Contígua</span>
-              </label>
-              {wandLoading && <span className="options-summary">Calculando...</span>}
-            </>
-          )}
+          <label className="inline-check" title="Manter área ao trocar imagem">
+            <input
+              type="checkbox"
+              checked={keepArea}
+              onChange={(e) => setKeepArea(e.target.checked)}
+            />
+            <span>Manter área</span>
+          </label>
 
           <div className="bar-divider" />
 
@@ -331,31 +199,12 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                   type="button"
                   className="btn-flat"
                   onClick={removeActiveCropArea}
-                  title="Excluir área numerada"
+                  title="Excluir área (Delete)"
                 >
                   <Trash2 size={13} />
                 </button>
               </>
             )}
-
-            <button
-              type="button"
-              className="btn-flat"
-              onClick={eraseActiveSelection}
-              disabled={!selection}
-              title="Remover seleção (Delete)"
-            >
-              <Eraser size={13} />
-            </button>
-            <button
-              type="button"
-              className="btn-flat"
-              onClick={keepOnlyActiveSelection}
-              disabled={!selection}
-              title="Manter só a seleção"
-            >
-              <Scissors size={13} />
-            </button>
           </div>
 
           {rectOutOfBounds && (

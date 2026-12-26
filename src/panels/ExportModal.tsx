@@ -9,8 +9,11 @@ import {
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
-import { getOrientedSize, previewSanitizedFilename } from "../tools/rectangle/rectMath";
-import { makeRectArea, SelectionArea } from "../tools/selection/selectionModel";
+import {
+  getOrientedSize,
+  previewSanitizedFilename,
+  Rect,
+} from "../tools/rectangle/rectMath";
 import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
 
 interface ExportModalProps {
@@ -38,7 +41,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const flipV = useEditorStore((s) => s.flipV);
   const areas = useEditorStore((s) => s.areas);
   const selection = useEditorStore((s) => s.selection);
-  const pixelEdits = useEditorStore((s) => s.pixelEdits);
   const sprite = useEditorStore((s) => s.sprite);
   const spriteCount = useEditorStore((s) => s.spriteCount);
   const trim = useEditorStore((s) => s.trim);
@@ -53,13 +55,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const [previewIndex, setPreviewIndex] = useState(0);
 
-  const isSelectionActive =
-    activeTool === "rectangle" ||
-    activeTool === "ellipse" ||
-    activeTool === "lasso" ||
-    activeTool === "wand" ||
-    activeTool === "hand";
-
+  const isSelectionActive = activeTool === "rectangle" || activeTool === "hand";
   const isMultiArea = mode !== "batch" && isSelectionActive && areas.length > 1;
 
   useEffect(() => {
@@ -103,19 +99,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return computeSpriteGridPreview(orientedSize.width, orientedSize.height, sprite);
   }, [activeTool, orientedSize, sprite]);
 
-  const previewAreaForRust: SelectionArea | null = useMemo(() => {
+  const previewAreaForRust: Rect | null = useMemo(() => {
     if (!orientedSize) return null;
     if (mode === "batch") return selection;
     if (activeTool === "trim") {
-      return trimPreviewBounds ? makeRectArea(trimPreviewBounds) : null;
+      return trimPreviewBounds
+        ? {
+            x: trimPreviewBounds.x,
+            y: trimPreviewBounds.y,
+            width: trimPreviewBounds.width,
+            height: trimPreviewBounds.height,
+          }
+        : null;
     }
     if (activeTool === "sprite") {
-      return makeRectArea({
+      return {
         x: 0,
         y: 0,
         width: orientedSize.width,
         height: orientedSize.height,
-      });
+      };
     }
     if (isMultiArea) return areas[safePreviewIndex] ?? null;
     if (isSelectionActive) return selection;
@@ -148,7 +151,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       flipH,
       flipV,
       area: previewAreaForRust,
-      pixelEdits,
       maxDim: 320,
     })
       .then((res) => {
@@ -196,7 +198,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [flipH, flipV, image, isOpen, pixelEdits, previewAreaForRust, rotation]);
+  }, [flipH, flipV, image, isOpen, previewAreaForRust, rotation]);
 
   if (!isOpen) return null;
 
@@ -211,7 +213,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           (acc, img) => {
             const doc = useEditorStore.getState().docStates[img.path];
             const size = getOrientedSize(img.width, img.height, doc?.rotation ?? 0);
-            if (selection.inverted || doesRectFitSize(selection, size)) acc.valid += 1;
+            if (doesRectFitSize(selection, size)) acc.valid += 1;
             else acc.skipped.push(img.fileName);
             return acc;
           },
@@ -224,7 +226,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     !isMultiArea &&
     isSelectionActive &&
     selection &&
-    !selection.inverted &&
     orientedSize &&
     !doesRectFitSize(selection, orientedSize);
 
@@ -289,9 +290,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   } else {
     title = "Exportar Recorte PNG";
     summaryLine = selection
-      ? selection.inverted && orientedSize
-        ? `${orientedSize.width} × ${orientedSize.height} px (seleção invertida)`
-        : `${selection.width} × ${selection.height} px (em ${selection.x}, ${selection.y})`
+      ? `${selection.width} × ${selection.height} px (em ${selection.x}, ${selection.y})`
       : "Desenhe uma seleção antes de exportar";
     canConfirm = Boolean(
       image && selection && !singleRectOutOfBounds && outputDir && !isExporting
