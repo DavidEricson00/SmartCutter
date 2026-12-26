@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { Select } from "../components/Select";
 import { useT } from "../i18n";
 import {
   getFormatExtension,
@@ -177,16 +178,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           const dx = Math.floor((boxW - drawW) / 2);
           const dy = Math.floor((boxH - drawH) / 2);
 
-          if (preferences.outputFormat === "jpeg") {
+          if (preferences.outputFormat === "jpeg" || preferences.transparencyBg === "white") {
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(dx, dy, drawW, drawH);
+          } else if (preferences.transparencyBg === "black") {
+            ctx.fillStyle = "#111111";
+            ctx.fillRect(dx, dy, drawW, drawH);
           } else {
+            const isLight = preferences.transparencyBg === "checker-light";
             const cell = 8;
             for (let y = dy; y < dy + drawH; y += cell) {
               for (let x = dx; x < dx + drawW; x += cell) {
                 const even =
                   (Math.floor((x - dx) / cell) + Math.floor((y - dy) / cell)) % 2 === 0;
-                ctx.fillStyle = even ? "#2c2c2c" : "#3a3a3a";
+                ctx.fillStyle = isLight
+                  ? even
+                    ? "#ffffff"
+                    : "#d4d4d4"
+                  : even
+                    ? "#2c2c2c"
+                    : "#3a3a3a";
                 ctx.fillRect(
                   x,
                   y,
@@ -216,6 +227,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     image,
     isOpen,
     preferences.outputFormat,
+    preferences.transparencyBg,
     previewAreaForRust,
     rotation,
   ]);
@@ -484,18 +496,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="export-format-row">
               <div className="panel-field">
                 <label htmlFor="modal-output-format">{t("export.format")}</label>
-                <select
+                <Select<OutputFormat>
                   id="modal-output-format"
-                  className="pref-select"
                   value={preferences.outputFormat}
-                  onChange={(e) =>
-                    setPreferences({ outputFormat: e.target.value as OutputFormat })
-                  }
-                >
-                  <option value="png">{t("export.formatPng")}</option>
-                  <option value="webp">{t("export.formatWebp")}</option>
-                  <option value="jpeg">{t("export.formatJpeg")}</option>
-                </select>
+                  options={[
+                    { value: "png", label: t("export.formatPng") },
+                    { value: "webp", label: t("export.formatWebp") },
+                    { value: "jpeg", label: t("export.formatJpeg") },
+                  ]}
+                  onChange={(outputFormat) => setPreferences({ outputFormat })}
+                />
               </div>
 
               {preferences.outputFormat === "jpeg" && (

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { AlertTriangle, Folder, RotateCcw, X } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Select } from "../components/Select";
 import { useT } from "../i18n";
 import {
   getFormatExtension,
@@ -118,20 +119,16 @@ export const PreferencesModal: React.FC = () => {
               <>
                 <div className="pref-group">
                   <label htmlFor="pref-language">{t("prefs.language")}</label>
-                  <select
+                  <Select<LanguagePreference>
                     id="pref-language"
-                    className="pref-select"
                     value={prefs.language}
-                    onChange={(e) =>
-                      setPreferences({
-                        language: e.target.value as LanguagePreference,
-                      })
-                    }
-                  >
-                    <option value="system">{t("prefs.language.system")}</option>
-                    <option value="pt-BR">{t("prefs.language.ptBR")}</option>
-                    <option value="en">{t("prefs.language.en")}</option>
-                  </select>
+                    options={[
+                      { value: "system", label: t("prefs.language.system") },
+                      { value: "pt-BR", label: t("prefs.language.ptBR") },
+                      { value: "en", label: t("prefs.language.en") },
+                    ]}
+                    onChange={(language) => setPreferences({ language })}
+                  />
                   <span className="pref-hint">{t("prefs.languageHint")}</span>
                 </div>
 
@@ -152,37 +149,31 @@ export const PreferencesModal: React.FC = () => {
                   <label htmlFor="pref-mismatch">
                     {t("prefs.sizeMismatchPolicy")}
                   </label>
-                  <select
+                  <Select<SizeMismatchPolicy>
                     id="pref-mismatch"
-                    className="pref-select"
                     value={prefs.sizeMismatchPolicy}
-                    onChange={(e) =>
-                      setPreferences({
-                        sizeMismatchPolicy: e.target.value as SizeMismatchPolicy,
-                      })
+                    options={[
+                      { value: "ask", label: t("prefs.sizeMismatch.ask") },
+                      { value: "keep", label: t("prefs.sizeMismatch.keep") },
+                      { value: "scale", label: t("prefs.sizeMismatch.scale") },
+                    ]}
+                    onChange={(sizeMismatchPolicy) =>
+                      setPreferences({ sizeMismatchPolicy })
                     }
-                  >
-                    <option value="ask">{t("prefs.sizeMismatch.ask")}</option>
-                    <option value="keep">{t("prefs.sizeMismatch.keep")}</option>
-                    <option value="scale">{t("prefs.sizeMismatch.scale")}</option>
-                  </select>
+                  />
                 </div>
 
                 <div className="pref-group">
                   <label htmlFor="pref-open-zoom">{t("prefs.openZoomMode")}</label>
-                  <select
+                  <Select<OpenZoomMode>
                     id="pref-open-zoom"
-                    className="pref-select"
                     value={prefs.openZoomMode}
-                    onChange={(e) =>
-                      setPreferences({
-                        openZoomMode: e.target.value as OpenZoomMode,
-                      })
-                    }
-                  >
-                    <option value="fit">{t("prefs.openZoom.fit")}</option>
-                    <option value="100">{t("prefs.openZoom.100")}</option>
-                  </select>
+                    options={[
+                      { value: "fit", label: t("prefs.openZoom.fit") },
+                      { value: "100", label: t("prefs.openZoom.100") },
+                    ]}
+                    onChange={(openZoomMode) => setPreferences({ openZoomMode })}
+                  />
                 </div>
               </>
             )}
@@ -191,18 +182,16 @@ export const PreferencesModal: React.FC = () => {
               <>
                 <div className="pref-group">
                   <label htmlFor="pref-theme">{t("prefs.theme")}</label>
-                  <select
+                  <Select<ThemePreference>
                     id="pref-theme"
-                    className="pref-select"
                     value={prefs.theme}
-                    onChange={(e) =>
-                      setPreferences({ theme: e.target.value as ThemePreference })
-                    }
-                  >
-                    <option value="system">{t("prefs.theme.system")}</option>
-                    <option value="dark">{t("prefs.theme.dark")}</option>
-                    <option value="light">{t("prefs.theme.light")}</option>
-                  </select>
+                    options={[
+                      { value: "system", label: t("prefs.theme.system") },
+                      { value: "dark", label: t("prefs.theme.dark") },
+                      { value: "light", label: t("prefs.theme.light") },
+                    ]}
+                    onChange={(theme) => setPreferences({ theme })}
+                  />
                 </div>
 
                 <div className="pref-group">
@@ -258,22 +247,16 @@ export const PreferencesModal: React.FC = () => {
                   <label htmlFor="pref-outdir-mode">
                     {t("prefs.outputDirMode")}
                   </label>
-                  <select
+                  <Select<OutputDirMode>
                     id="pref-outdir-mode"
-                    className="pref-select"
                     value={prefs.outputDirMode}
-                    onChange={(e) =>
-                      setPreferences({
-                        outputDirMode: e.target.value as OutputDirMode,
-                      })
-                    }
-                  >
-                    <option value="last">{t("prefs.outputDir.last")}</option>
-                    <option value="same-as-image">
-                      {t("prefs.outputDir.same")}
-                    </option>
-                    <option value="fixed">{t("prefs.outputDir.fixed")}</option>
-                  </select>
+                    options={[
+                      { value: "last", label: t("prefs.outputDir.last") },
+                      { value: "same-as-image", label: t("prefs.outputDir.same") },
+                      { value: "fixed", label: t("prefs.outputDir.fixed") },
+                    ]}
+                    onChange={(outputDirMode) => setPreferences({ outputDirMode })}
+                  />
                 </div>
 
                 {prefs.outputDirMode === "fixed" && (
@@ -305,20 +288,16 @@ export const PreferencesModal: React.FC = () => {
 
                 <div className="pref-group">
                   <label htmlFor="pref-format">{t("prefs.outputFormat")}</label>
-                  <select
+                  <Select<OutputFormat>
                     id="pref-format"
-                    className="pref-select"
                     value={prefs.outputFormat}
-                    onChange={(e) =>
-                      setPreferences({
-                        outputFormat: e.target.value as OutputFormat,
-                      })
-                    }
-                  >
-                    <option value="png">{t("export.formatPng")}</option>
-                    <option value="webp">{t("export.formatWebp")}</option>
-                    <option value="jpeg">{t("export.formatJpeg")}</option>
-                  </select>
+                    options={[
+                      { value: "png", label: t("export.formatPng") },
+                      { value: "webp", label: t("export.formatWebp") },
+                      { value: "jpeg", label: t("export.formatJpeg") },
+                    ]}
+                    onChange={(outputFormat) => setPreferences({ outputFormat })}
+                  />
                 </div>
 
                 {prefs.outputFormat === "jpeg" && (
