@@ -1,5 +1,8 @@
 export type SpriteGridMode = "cell" | "grid";
 
+export const MAX_SAFE_SPRITE_CELLS = 10_000;
+export const MIN_VISIBLE_CELL_SCREEN_PX = 4;
+
 export interface SpriteSettings {
   mode: SpriteGridMode;
   cellWidth: number;
@@ -24,14 +27,18 @@ export interface SpriteCell {
 }
 
 export interface SpriteGridPreview {
-  cells: SpriteCell[];
+  startX: number;
+  startY: number;
+  spacing: number;
   columns: number;
   rows: number;
+  totalCells: number;
   cellWidth: number;
   cellHeight: number;
   remainderX: number;
   remainderY: number;
   isExact: boolean;
+  exceedsSafeLimit: boolean;
   error: string | null;
 }
 
@@ -49,7 +56,9 @@ export const DEFAULT_SPRITE_SETTINGS: SpriteSettings = {
 };
 
 /**
- * Pure mirror of Rust `compute_sprite_grid` for live canvas preview and warnings.
+ * Pure O(1) mirror of Rust `compute_sprite_grid` for live canvas preview and warnings.
+ * Never allocates a per-cell array so huge images (e.g. 8000x8000 with small cells)
+ * stay instantaneous and never freeze the UI.
  */
 export function computeSpriteGridPreview(
   imgW: number,
@@ -65,14 +74,18 @@ export function computeSpriteGridPreview(
   const startY = margin + offsetY;
 
   const emptyResult = (error: string): SpriteGridPreview => ({
-    cells: [],
+    startX,
+    startY,
+    spacing,
     columns: 0,
     rows: 0,
+    totalCells: 0,
     cellWidth: 0,
     cellHeight: 0,
     remainderX: 0,
     remainderY: 0,
     isExact: false,
+    exceedsSafeLimit: false,
     error,
   });
 
@@ -128,32 +141,54 @@ export function computeSpriteGridPreview(
     return emptyResult("Nenhuma célula cabe na imagem com esses valores.");
   }
 
-  const cells: SpriteCell[] = [];
-  let index = 1;
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      cells.push({
-        index,
-        row,
-        col,
-        x: startX + col * (cw + spacing),
-        y: startY + row * (ch + spacing),
-        width: cw,
-        height: ch,
-      });
-      index += 1;
-    }
-  }
+  const totalCells = cols * rows;
 
   return {
-    cells,
+    startX,
+    startY,
+    spacing,
     columns: cols,
     rows,
+    totalCells,
     cellWidth: cw,
     cellHeight: ch,
     remainderX: remX,
     remainderY: remY,
     isExact: remX === 0 && remY === 0,
+    exceedsSafeLimit: totalCells > MAX_SAFE_SPRITE_CELLS,
     error: null,
   };
+}
+
+/**
+ * Computes the exact bounds of a single sprite cell on demand in O(1).
+ */
+export function getSpriteCellAt(
+  preview: SpriteGridPreview,
+  row: number,
+  col: number
+): SpriteCell {
+  return {
+    index: row * preview.columns + col + 1,
+    row,
+    col,
+    x: preview.startX + col * (preview.cellWidth + preview.spacing),
+    y: preview.startY + row * (preview.cellHeight + preview.spacing),
+    width: preview.cellWidth,
+    height: preview.cellHeight,
+  };
+}
+
+/**
+ * Returns whether individual grid cells are large enough on screen to render legibly
+ * instead of collapsing into a solid color wash.
+ */
+export function isSpriteGridDenseAtZoom(
+  preview: SpriteGridPreview,
+  zoom: number
+): boolean {
+  return (
+    preview.cellWidth * zoom < MIN_VISIBLE_CELL_SCREEN_PX ||
+    preview.cellHeight * zoom < MIN_VISIBLE_CELL_SCREEN_PX
+  );
 }

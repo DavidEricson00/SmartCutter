@@ -20,7 +20,10 @@ import {
 } from "../store/preferences";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { getOrientedSize, Rect } from "../tools/rectangle/rectMath";
-import { computeSpriteGridPreview } from "../tools/sprite/spriteMath";
+import {
+  computeSpriteGridPreview,
+  MAX_SAFE_SPRITE_CELLS,
+} from "../tools/sprite/spriteMath";
 
 interface ExportModalProps {
   onPickOutputDir: () => void;
@@ -269,7 +272,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const effectiveSpriteFiles =
     sprite.skipEmpty && spriteCount
       ? spriteCount.nonEmptyCells
-      : spritePreview?.cells.length ?? 0;
+      : spritePreview?.totalCells ?? 0;
 
   let title = t("export.titleDefault");
   let summaryLine = "";
@@ -308,11 +311,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     title = t("export.titleSprite");
     summaryLine =
       spritePreview && !spritePreview.error
-        ? t("export.spriteSummary", {
-            count: effectiveSpriteFiles,
-            w: spritePreview.cellWidth,
-            h: spritePreview.cellHeight,
-          })
+        ? spritePreview.exceedsSafeLimit
+          ? t("options.sprite.tooManyCells", {
+              count: spritePreview.totalCells,
+              max: MAX_SAFE_SPRITE_CELLS,
+            })
+          : t("export.spriteSummary", {
+              count: effectiveSpriteFiles,
+              w: spritePreview.cellWidth,
+              h: spritePreview.cellHeight,
+            })
         : spritePreview?.error ?? t("export.invalidGrid");
     const folderName = renderNamePreview("{name}", baseNameInput);
     const firstFile = renderNamePreview(preferences.namePattern, baseNameInput, {
@@ -333,6 +341,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         !isExporting &&
         spritePreview &&
         !spritePreview.error &&
+        !spritePreview.exceedsSafeLimit &&
         effectiveSpriteFiles > 0
     );
   } else if (activeTool === "trim") {

@@ -38,6 +38,7 @@ import {
   Rect,
   scaleRectToSize,
 } from "./tools/rectangle/rectMath";
+import { computeSpriteGridPreview } from "./tools/sprite/spriteMath";
 import "./App.css";
 
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico"];
@@ -616,6 +617,14 @@ function App() {
       return;
     }
 
+    const oriented = getOrientedSize(image.width, image.height, rotation);
+    const preview = computeSpriteGridPreview(oriented.width, oriented.height, sprite);
+    if (preview.error || preview.exceedsSafeLimit) {
+      setSpriteCount(null);
+      setSpriteCountLoading(false);
+      return;
+    }
+
     let cancelled = false;
     setSpriteCountLoading(true);
 
@@ -650,7 +659,7 @@ function App() {
             setSpriteCountLoading(false);
           }
         });
-    }, 120);
+    }, 220);
 
     return () => {
       cancelled = true;

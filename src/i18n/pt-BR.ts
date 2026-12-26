@@ -99,6 +99,10 @@ export const ptBR = {
   "options.sprite.filesCountSkipped": "{count} arquivo(s) ({skipped} vazias)",
   "options.sprite.remainder": "Sobra {x}×{y} px",
   "options.sprite.remainderTitle": "Divisão não exata",
+  "options.sprite.tooManyCells": "{count} células (limite {max}). Aumente a célula.",
+  "options.sprite.tooManyCellsTitle": "Limite seguro de {max} células para evitar travamento e excesso de arquivos",
+  "options.sprite.denseGrid": "Dê zoom para ver a grade",
+  "options.sprite.denseGridTitle": "Células pequenas demais neste zoom; apenas a área externa é exibida",
 
   "options.trim.threshold": "Limiar alfa",
   "options.trim.thresholdTitle": "Limiar de opacidade",
