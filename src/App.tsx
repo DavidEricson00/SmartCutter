@@ -9,7 +9,6 @@ import { ConfirmCloseModal } from "./panels/ConfirmCloseModal";
 import { ExportModal } from "./panels/ExportModal";
 import { MenuBar } from "./panels/MenuBar";
 import { SavedAreasModal } from "./panels/SavedAreasModal";
-import { SelectionModifyModal } from "./panels/SelectionModifyModal";
 import { SizeMismatchModal } from "./panels/SizeMismatchModal";
 import { StatusBar } from "./panels/StatusBar";
 import { ThumbnailStrip } from "./panels/ThumbnailStrip";
@@ -25,12 +24,11 @@ import {
   TrimBounds,
   useEditorStore,
 } from "./store/useEditorStore";
-import { getOrientedSize } from "./tools/rectangle/rectMath";
 import {
-  normalizeSelectionArea,
-  scaleSelectionAreaToSize,
-  SelectionArea,
-} from "./tools/selection/selectionModel";
+  getOrientedSize,
+  Rect,
+  scaleRectToSize,
+} from "./tools/rectangle/rectMath";
 import "./App.css";
 
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"];
@@ -69,10 +67,11 @@ interface MultiCropResult {
   skipped: string[];
 }
 
-interface SavedAreaJson {
-  areas: SelectionArea[];
+interface LoadedAreaJson {
+  areas: Rect[];
   sourceWidth: number;
   sourceHeight: number;
+  ignoredUnsupportedCount: number;
 }
 
 function App() {
@@ -272,13 +271,9 @@ function App() {
       });
       if (typeof selected !== "string" || selected.length === 0) return;
 
-      const loaded = await invoke<SavedAreaJson>("load_area_json", {
+      const loaded = await invoke<LoadedAreaJson>("load_area_json", {
         path: selected,
       });
-      const normalizedLoaded: SavedAreaJson = {
-        ...loaded,
-        areas: loaded.areas.map(normalizeSelectionArea),
-      };
       setActiveTool("rectangle");
       setKeepArea(true);
 
@@ -290,28 +285,47 @@ function App() {
           state.rotation
         );
         if (
-          oriented.width !== normalizedLoaded.sourceWidth ||
-          oriented.height !== normalizedLoaded.sourceHeight
+          oriented.width !== loaded.sourceWidth ||
+          oriented.height !== loaded.sourceHeight
         ) {
           setSizeMismatchPrompt({
-            area: normalizedLoaded,
+            area: {
+              areas: loaded.areas,
+              sourceWidth: loaded.sourceWidth,
+              sourceHeight: loaded.sourceHeight,
+            },
             mode: "single",
             targetPaths: [state.image.path],
             resolvedItems: [],
           });
+          if (loaded.ignoredUnsupportedCount > 0) {
+            setToast({
+              kind: "warning",
+              title: "Algumas áreas com formas removidas foram ignoradas",
+              detail: `${loaded.ignoredUnsupportedCount} área(s) incompatível(is) descartada(s).`,
+            });
+          }
           return;
         }
       }
 
-      setAreas(normalizedLoaded.areas, 0);
-      setToast({
-        kind: "success",
-        title: "Área carregada",
-        detail:
-          normalizedLoaded.areas.length === 1
-            ? `${normalizedLoaded.areas[0].width}×${normalizedLoaded.areas[0].height} em (${normalizedLoaded.areas[0].x}, ${normalizedLoaded.areas[0].y})`
-            : `${normalizedLoaded.areas.length} áreas carregadas`,
-      });
+      setAreas(loaded.areas, 0);
+      if (loaded.ignoredUnsupportedCount > 0) {
+        setToast({
+          kind: "warning",
+          title: "Área carregada com ressalvas",
+          detail: `${loaded.ignoredUnsupportedCount} área(s) com formas removidas foram ignoradas.`,
+        });
+      } else {
+        setToast({
+          kind: "success",
+          title: "Área carregada",
+          detail:
+            loaded.areas.length === 1
+              ? `${loaded.areas[0].width}×${loaded.areas[0].height} em (${loaded.areas[0].x}, ${loaded.areas[0].y})`
+              : `${loaded.areas.length} áreas carregadas`,
+        });
+      }
     } catch (err) {
       setToast({
         kind: "error",
@@ -480,14 +494,9 @@ function App() {
                   y: state.selection!.y,
                   width: state.selection!.width,
                   height: state.selection!.height,
-                  ops: state.selection!.ops,
-                  inverted: state.selection!.inverted,
-                  expand: state.selection!.expand,
-                  feather: state.selection!.feather,
                   rotation: doc?.rotation ?? 0,
                   flipH: doc?.flipH ?? false,
                   flipV: doc?.flipV ?? false,
-                  pixelEdits: doc?.pixelEdits ?? [],
                   areaIndex: null,
                 };
               }),
@@ -602,7 +611,6 @@ function App() {
               flipH: state.flipH,
               flipV: state.flipV,
               areas: state.areas,
-              pixelEdits: state.pixelEdits,
             },
           });
           markExported([state.image.path]);
@@ -632,7 +640,7 @@ function App() {
           return;
         }
 
-        // Single selection crop (rect, ellipse, lasso, wand, inverted, feathered)
+        // Single rectangular crop
         if (!state.image || !state.selection) {
           setToast({
             kind: "warning",
@@ -645,7 +653,7 @@ function App() {
           state.image.height,
           state.rotation
         );
-        if (!state.selection.inverted && !doesRectFitSize(state.selection, oriented)) {
+        if (!doesRectFitSize(state.selection, oriented)) {
           setToast({
             kind: "warning",
             title: "Área fora dos limites da imagem",
@@ -665,11 +673,6 @@ function App() {
             y: state.selection.y,
             width: state.selection.width,
             height: state.selection.height,
-            ops: state.selection.ops,
-            inverted: state.selection.inverted,
-            expand: state.selection.expand,
-            feather: state.selection.feather,
-            pixelEdits: state.pixelEdits,
           },
         });
         markExported([state.image.path]);
@@ -711,9 +714,7 @@ function App() {
   );
 
   const exportBatchItems = useCallback(
-    async (
-      items: Array<{ sourcePath: string; area: SelectionArea; areaIndex?: number }>
-    ) => {
+    async (items: Array<{ sourcePath: string; area: Rect; areaIndex?: number }>) => {
       const state = useEditorStore.getState();
       if (!state.outputDir) {
         setToast({
@@ -739,14 +740,9 @@ function App() {
                 y: it.area.y,
                 width: it.area.width,
                 height: it.area.height,
-                ops: it.area.ops,
-                inverted: it.area.inverted,
-                expand: it.area.expand,
-                feather: it.area.feather,
                 rotation: doc?.rotation ?? 0,
                 flipH: doc?.flipH ?? false,
                 flipV: doc?.flipV ?? false,
-                pixelEdits: doc?.pixelEdits ?? [],
                 areaIndex: it.areaIndex ?? null,
               };
             }),
@@ -816,14 +812,19 @@ function App() {
 
       const resolved: Array<{
         sourcePath: string;
-        area: SelectionArea;
+        area: Rect;
         areaIndex?: number;
       }> = [];
       const mismatchedPaths: string[] = [];
       const isMulti = area.areas.length > 1;
 
       for (const img of state.images) {
-        if (img.width === area.sourceWidth && img.height === area.sourceHeight) {
+        const doc = state.docStates[img.path];
+        const oriented = getOrientedSize(img.width, img.height, doc?.rotation ?? 0);
+        if (
+          oriented.width === area.sourceWidth &&
+          oriented.height === area.sourceHeight
+        ) {
           area.areas.forEach((a, idx) => {
             resolved.push({
               sourcePath: img.path,
@@ -860,14 +861,14 @@ function App() {
       const computeAreasForPath = (
         path: string,
         rot: 0 | 90 | 180 | 270
-      ): SelectionArea[] => {
+      ): Rect[] => {
         const img = state.images.find((i) => i.path === path);
         if (!img || choice === "keep") {
           return prompt.area.areas;
         }
         const targetSize = getOrientedSize(img.width, img.height, rot);
         return prompt.area.areas.map((a) =>
-          scaleSelectionAreaToSize(
+          scaleRectToSize(
             a,
             { width: prompt.area.sourceWidth, height: prompt.area.sourceHeight },
             targetSize
@@ -889,11 +890,12 @@ function App() {
       const isMulti = prompt.area.areas.length > 1;
       const added: Array<{
         sourcePath: string;
-        area: SelectionArea;
+        area: Rect;
         areaIndex?: number;
       }> = [];
       for (const p of pathsToResolve) {
-        const nextAreas = computeAreasForPath(p, 0);
+        const doc = state.docStates[p];
+        const nextAreas = computeAreasForPath(p, doc?.rotation ?? 0);
         nextAreas.forEach((area, idx) => {
           added.push({
             sourcePath: p,
@@ -1023,7 +1025,7 @@ function App() {
     };
   }, [openImagePaths]);
 
-  // Global shortcuts: Ctrl+O, Ctrl+E (modal), Ctrl+Shift+E (quick export), Ctrl+A (select all)
+  // Global shortcuts: Ctrl+O, Ctrl+E, Ctrl+Shift+E, Ctrl+R, Ctrl+Z, Ctrl+Y, Ctrl+A
   useEffect(() => {
     const isInputFocused = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -1035,14 +1037,13 @@ function App() {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
-      // Block F5 reload; Ctrl+R repeats last crop; DevTools shortcut only in dev
       if (e.key === "F5") {
         e.preventDefault();
         return;
       }
       if (mod && key === "r") {
         e.preventDefault();
-        if (!e.shiftKey) {
+        if (!e.shiftKey && !isAnyModalOpen(useEditorStore.getState())) {
           void handleRepeatLastCrop();
         }
         return;
@@ -1069,11 +1070,6 @@ function App() {
         useEditorStore.getState().redo();
         return;
       }
-      if (key === "i" && e.shiftKey && !isInputFocused(e.target)) {
-        e.preventDefault();
-        useEditorStore.getState().invertActiveSelection();
-        return;
-      }
 
       if (key === "e" && e.shiftKey) {
         e.preventDefault();
@@ -1093,7 +1089,10 @@ function App() {
           state.image.height,
           state.rotation
         );
-        state.setSelection({ x: 0, y: 0, width: size.width, height: size.height });
+        state.setSelection(
+          { x: 0, y: 0, width: size.width, height: size.height },
+          true
+        );
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1142,7 +1141,6 @@ function App() {
       />
 
       <SizeMismatchModal onResolve={handleResolveSizeMismatch} />
-      <SelectionModifyModal />
 
       {toast && (
         <div className={`toast is-${toast.kind}`} role="status">

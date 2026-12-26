@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { scaleRectToSize } from "../tools/rectangle/rectMath";
-import { makeRectArea } from "../tools/selection/selectionModel";
 import {
   ImageInfo,
   parseSavedAreasJson,
@@ -128,11 +127,11 @@ describe("saved areas, multi-area sets, scaling, and repeat last crop", () => {
   it("stores lastCropAction for Ctrl+R repeat", () => {
     useEditorStore.getState().setLastCropAction({
       kind: "rect",
-      areas: [makeRectArea({ x: 10, y: 10, width: 50, height: 50 })],
+      areas: [{ x: 10, y: 10, width: 50, height: 50 }],
     });
     expect(useEditorStore.getState().lastCropAction).toEqual({
       kind: "rect",
-      areas: [makeRectArea({ x: 10, y: 10, width: 50, height: 50 })],
+      areas: [{ x: 10, y: 10, width: 50, height: 50 }],
     });
   });
 });
