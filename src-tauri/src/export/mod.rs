@@ -33,13 +33,37 @@ pub struct ExportResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SavedAreaJson {
+pub struct CropArea {
     pub x: u32,
     pub y: u32,
     pub width: u32,
     pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAreaJson {
+    pub areas: Vec<CropArea>,
     pub source_width: u32,
     pub source_height: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacySavedAreaJson {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    source_width: u32,
+    source_height: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SavedAreaJsonInput {
+    Multi(SavedAreaJson),
+    Legacy(LegacySavedAreaJson),
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -76,15 +100,6 @@ pub struct BatchCropResult {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CropArea {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MultiCropRecipe {
     pub source_path: String,
     pub output_dir: String,
@@ -113,6 +128,8 @@ pub struct BatchCropItem {
     pub y: u32,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub area_index: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -129,8 +146,8 @@ pub struct BatchItemsRecipe {
 }
 
 pub fn save_area_json(path: &Path, area: &SavedAreaJson) -> Result<(), String> {
-    if area.width == 0 || area.height == 0 {
-        return Err("A área precisa ter largura e altura maiores que zero.".to_string());
+    if area.areas.is_empty() || area.areas.iter().any(|a| a.width == 0 || a.height == 0) {
+        return Err("Todas as áreas precisam ter largura e altura maiores que zero.".to_string());
     }
     let json = serde_json::to_string_pretty(area)
         .map_err(|e| format!("Erro ao serializar área em JSON: {e}"))?;
@@ -140,10 +157,23 @@ pub fn save_area_json(path: &Path, area: &SavedAreaJson) -> Result<(), String> {
 pub fn load_area_json(path: &Path) -> Result<SavedAreaJson, String> {
     let raw = fs::read_to_string(path)
         .map_err(|e| format!("Erro ao ler arquivo JSON: {e}"))?;
-    let area: SavedAreaJson = serde_json::from_str(&raw)
+    let parsed: SavedAreaJsonInput = serde_json::from_str(&raw)
         .map_err(|e| format!("JSON de área inválido: {e}"))?;
-    if area.width == 0 || area.height == 0 {
-        return Err("A área carregada tem largura ou altura zero.".to_string());
+    let area = match parsed {
+        SavedAreaJsonInput::Multi(m) => m,
+        SavedAreaJsonInput::Legacy(l) => SavedAreaJson {
+            areas: vec![CropArea {
+                x: l.x,
+                y: l.y,
+                width: l.width,
+                height: l.height,
+            }],
+            source_width: l.source_width,
+            source_height: l.source_height,
+        },
+    };
+    if area.areas.is_empty() || area.areas.iter().any(|a| a.width == 0 || a.height == 0) {
+        return Err("O arquivo JSON não contém áreas válidas.".to_string());
     }
     Ok(area)
 }
@@ -392,7 +422,11 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("corte");
-        let out_path = naming::resolve_unique_path(output_dir, stem, "png", Some(src_path));
+        let base_name = match item.area_index {
+            Some(idx) => format!("{stem}_{idx:03}"),
+            None => stem.to_string(),
+        };
+        let out_path = naming::resolve_unique_path(output_dir, &base_name, "png", Some(src_path));
         if let Err(e) = cropped.save_with_format(&out_path, ImageFormat::Png) {
             skipped.push(BatchCropSkipped {
                 source_path: item.source_path.clone(),
@@ -766,20 +800,36 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_loads_area_json_roundtrip() {
+    fn saves_and_loads_area_json_roundtrip_and_legacy_single_area() {
         let dir = tempdir().unwrap();
-        let json_path = dir.path().join("area_heroi.json");
+        let json_path = dir.path().join("areas_heroi.json");
         let area = SavedAreaJson {
-            x: 120,
-            y: 80,
-            width: 256,
-            height: 128,
+            areas: vec![
+                CropArea { x: 120, y: 80, width: 256, height: 128 },
+                CropArea { x: 400, y: 200, width: 64, height: 64 },
+            ],
             source_width: 1000,
             source_height: 1000,
         };
         save_area_json(&json_path, &area).unwrap();
         let loaded = load_area_json(&json_path).unwrap();
         assert_eq!(loaded, area);
+
+        // Legacy single-area JSON continues working
+        let legacy_path = dir.path().join("legacy.json");
+        fs::write(
+            &legacy_path,
+            r#"{"x":10,"y":20,"width":30,"height":40,"sourceWidth":500,"sourceHeight":500}"#,
+        )
+        .unwrap();
+        let loaded_legacy = load_area_json(&legacy_path).unwrap();
+        assert_eq!(loaded_legacy.areas.len(), 1);
+        assert_eq!(
+            loaded_legacy.areas[0],
+            CropArea { x: 10, y: 20, width: 30, height: 40 }
+        );
+        assert_eq!(loaded_legacy.source_width, 500);
+        assert_eq!(loaded_legacy.source_height, 500);
     }
 
     #[test]
@@ -892,6 +942,7 @@ mod tests {
                     y: 5,
                     width: 10,
                     height: 10,
+                    area_index: None,
                 },
                 BatchCropItem {
                     source_path: invalid.to_string_lossy().to_string(),
@@ -899,6 +950,7 @@ mod tests {
                     y: 5,
                     width: 10,
                     height: 10,
+                    area_index: None,
                 },
                 BatchCropItem {
                     source_path: valid2.to_string_lossy().to_string(),
@@ -906,6 +958,7 @@ mod tests {
                     y: 10,
                     width: 20,
                     height: 20,
+                    area_index: None,
                 },
             ],
         };
