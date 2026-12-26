@@ -272,6 +272,7 @@ export const PreferencesModal: React.FC = () => {
                   <input
                     id="pref-ui-scale"
                     type="range"
+                    className="ui-range"
                     min={MIN_UI_SCALE}
                     max={MAX_UI_SCALE}
                     step={5}
@@ -356,6 +357,7 @@ export const PreferencesModal: React.FC = () => {
                     <input
                       id="pref-jpeg-quality"
                       type="range"
+                      className="ui-range"
                       min={MIN_JPEG_QUALITY}
                       max={MAX_JPEG_QUALITY}
                       step={5}

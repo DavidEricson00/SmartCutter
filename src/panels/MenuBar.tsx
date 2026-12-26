@@ -383,10 +383,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           )}
         </div>
       </div>
-
-      <div className="bar-spacer" />
-
-      <div className="app-brand">Smart Cutter</div>
     </header>
   );
 };

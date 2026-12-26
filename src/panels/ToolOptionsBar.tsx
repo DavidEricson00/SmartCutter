@@ -14,6 +14,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { ScrubNumberInput } from "../components/ScrubNumberInput";
+import {
+  computeRectFieldLimits,
+  computeSpriteFieldLimits,
+  computeTrimFieldLimits,
+} from "../components/fieldLimits";
 import { useT } from "../i18n";
 import { doesRectFitSize, useEditorStore } from "../store/useEditorStore";
 import { clampRectToBounds, getOrientedSize } from "../tools/rectangle/rectMath";
@@ -73,6 +78,21 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
     ? getOrientedSize(image.width, image.height, rotation)
     : null;
 
+  const rectLimits = useMemo(
+    () => computeRectFieldLimits(orientedSize, selection),
+    [orientedSize, selection]
+  );
+
+  const spriteLimits = useMemo(
+    () => computeSpriteFieldLimits(orientedSize, sprite),
+    [orientedSize, sprite]
+  );
+
+  const trimLimits = useMemo(
+    () => computeTrimFieldLimits(orientedSize),
+    [orientedSize]
+  );
+
   const spritePreview = useMemo(() => {
     if (!orientedSize || activeTool !== "sprite") return null;
     return computeSpriteGridPreview(orientedSize.width, orientedSize.height, sprite);
@@ -128,8 +148,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             <ScrubNumberInput
               label={t("options.x")}
               value={selection?.x ?? null}
-              min={0}
-              max={orientedSize ? orientedSize.width - 1 : 99999}
+              min={rectLimits.x.min}
+              max={rectLimits.x.max}
               disabled={!image}
               title={t("options.xTitle")}
               onChange={(v) => updateRectField("x", v)}
@@ -137,8 +157,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             <ScrubNumberInput
               label={t("options.y")}
               value={selection?.y ?? null}
-              min={0}
-              max={orientedSize ? orientedSize.height - 1 : 99999}
+              min={rectLimits.y.min}
+              max={rectLimits.y.max}
               disabled={!image}
               title={t("options.yTitle")}
               onChange={(v) => updateRectField("y", v)}
@@ -146,8 +166,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             <ScrubNumberInput
               label={t("options.w")}
               value={selection?.width ?? null}
-              min={1}
-              max={orientedSize?.width ?? 99999}
+              min={rectLimits.width.min}
+              max={rectLimits.width.max}
               disabled={!image}
               title={t("options.wTitle")}
               onChange={(v) => updateRectField("width", v)}
@@ -155,8 +175,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             <ScrubNumberInput
               label={t("options.h")}
               value={selection?.height ?? null}
-              min={1}
-              max={orientedSize?.height ?? 99999}
+              min={rectLimits.height.min}
+              max={rectLimits.height.max}
               disabled={!image}
               title={t("options.hTitle")}
               onChange={(v) => updateRectField("height", v)}
@@ -184,6 +204,16 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             >
               <Plus size={13} />
               <span>{t("options.addArea")}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-flat"
+              onClick={() => setSelection(null, true)}
+              disabled={!image || areas.length === 0}
+              title={`${t("menu.edit.clearSelection")} (Esc)`}
+            >
+              <RotateCcw size={13} />
+              <span>{t("options.clearSelection")}</span>
             </button>
             {areas.length > 1 && (
               <>
@@ -278,14 +308,16 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                 <ScrubNumberInput
                   label={t("options.w")}
                   value={sprite.cellWidth}
-                  min={1}
+                  min={spriteLimits.cellWidth.min}
+                  max={spriteLimits.cellWidth.max}
                   title={t("options.sprite.cellWTitle")}
                   onChange={(v) => updateSprite({ cellWidth: v })}
                 />
                 <ScrubNumberInput
                   label={t("options.h")}
                   value={sprite.cellHeight}
-                  min={1}
+                  min={spriteLimits.cellHeight.min}
+                  max={spriteLimits.cellHeight.max}
                   title={t("options.sprite.cellHTitle")}
                   onChange={(v) => updateSprite({ cellHeight: v })}
                 />
@@ -295,14 +327,16 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                 <ScrubNumberInput
                   label={t("options.sprite.cols")}
                   value={sprite.columns}
-                  min={1}
+                  min={spriteLimits.columns.min}
+                  max={spriteLimits.columns.max}
                   title={t("options.sprite.colsTitle")}
                   onChange={(v) => updateSprite({ columns: v })}
                 />
                 <ScrubNumberInput
                   label={t("options.sprite.rows")}
                   value={sprite.rows}
-                  min={1}
+                  min={spriteLimits.rows.min}
+                  max={spriteLimits.rows.max}
                   title={t("options.sprite.rowsTitle")}
                   onChange={(v) => updateSprite({ rows: v })}
                 />
@@ -328,7 +362,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                     label={t("options.sprite.margin")}
                     layout="stacked"
                     value={sprite.margin}
-                    min={0}
+                    min={spriteLimits.margin.min}
+                    max={spriteLimits.margin.max}
                     title={t("options.sprite.marginTitle")}
                     onChange={(v) => updateSprite({ margin: v })}
                   />
@@ -336,7 +371,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                     label={t("options.sprite.spacing")}
                     layout="stacked"
                     value={sprite.spacing}
-                    min={0}
+                    min={spriteLimits.spacing.min}
+                    max={spriteLimits.spacing.max}
                     title={t("options.sprite.spacingTitle")}
                     onChange={(v) => updateSprite({ spacing: v })}
                   />
@@ -344,7 +380,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                     label={t("options.sprite.dx")}
                     layout="stacked"
                     value={sprite.offsetX}
-                    min={0}
+                    min={spriteLimits.offsetX.min}
+                    max={spriteLimits.offsetX.max}
                     title={t("options.sprite.dxTitle")}
                     onChange={(v) => updateSprite({ offsetX: v })}
                   />
@@ -352,7 +389,8 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
                     label={t("options.sprite.dy")}
                     layout="stacked"
                     value={sprite.offsetY}
-                    min={0}
+                    min={spriteLimits.offsetY.min}
+                    max={spriteLimits.offsetY.max}
                     title={t("options.sprite.dyTitle")}
                     onChange={(v) => updateSprite({ offsetY: v })}
                   />
@@ -433,15 +471,16 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             <ScrubNumberInput
               label={t("options.trim.threshold")}
               value={trim.alphaThreshold}
-              min={0}
-              max={254}
+              min={trimLimits.alphaThreshold.min}
+              max={trimLimits.alphaThreshold.max}
               title={t("options.trim.thresholdTitle")}
               onChange={(v) => updateTrim({ alphaThreshold: v })}
             />
             <ScrubNumberInput
               label={t("options.trim.margin")}
               value={trim.margin}
-              min={0}
+              min={trimLimits.margin.min}
+              max={trimLimits.margin.max}
               title={t("options.trim.marginTitle")}
               onChange={(v) => updateTrim({ margin: v })}
             />

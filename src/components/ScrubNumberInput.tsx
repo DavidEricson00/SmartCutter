@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import {
   computeScrubValue,
   computeStepValue,
@@ -29,7 +30,9 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
   layout = "inline",
 }) => {
   const [editing, setEditing] = useState(false);
+  const [sliderOpen, setSliderOpen] = useState(false);
   const [draft, setDraft] = useState(value !== null ? String(value) : "");
+  const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelledRef = useRef(false);
   const scrubRef = useRef<{
@@ -39,11 +42,43 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
     lastEmitted: number;
   } | null>(null);
 
+  const safeMax = Math.max(min, max);
+  const sliderValue = Math.max(min, Math.min(safeMax, value ?? min));
+  const sliderDisabled = disabled || safeMax <= min;
+
   useEffect(() => {
     if (!editing) {
       setDraft(value !== null ? String(value) : "");
     }
   }, [editing, value]);
+
+  useEffect(() => {
+    if (!sliderOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setSliderOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        e.preventDefault();
+        setSliderOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [sliderOpen]);
+
+  useEffect(() => {
+    if (disabled && sliderOpen) {
+      setSliderOpen(false);
+    }
+  }, [disabled, sliderOpen]);
 
   const handleLabelPointerDown = (e: React.PointerEvent<HTMLSpanElement>) => {
     if (disabled || e.button !== 0) return;
@@ -67,7 +102,7 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
       deltaPx: e.clientX - scrub.startX,
       shiftKey: e.shiftKey,
       min,
-      max,
+      max: safeMax,
     });
     if (next !== scrub.lastEmitted) {
       scrub.lastEmitted = next;
@@ -86,7 +121,7 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
   };
 
   const commitDraft = () => {
-    const parsed = parseCommittedNumber(draft, min, max);
+    const parsed = parseCommittedNumber(draft, min, safeMax);
     if (parsed !== null) {
       onChange(parsed);
       setDraft(String(parsed));
@@ -114,9 +149,9 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
     }
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
-      const base = parseCommittedNumber(draft, min, max) ?? value ?? min;
+      const base = parseCommittedNumber(draft, min, safeMax) ?? value ?? min;
       const dir = e.key === "ArrowUp" ? 1 : -1;
-      const next = computeStepValue(base, dir, e.shiftKey, min, max);
+      const next = computeStepValue(base, dir, e.shiftKey, min, safeMax);
       onChange(next);
       setDraft(String(next));
     }
@@ -126,7 +161,7 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
     layout === "stacked" ? "scrub-field is-stacked" : "scrub-field is-inline";
 
   return (
-    <div className={wrapperClass} title={title}>
+    <div ref={rootRef} className={wrapperClass} title={title}>
       <span
         className={`scrub-label${disabled ? " is-disabled" : ""}`}
         onPointerDown={handleLabelPointerDown}
@@ -136,30 +171,65 @@ export const ScrubNumberInput: React.FC<ScrubNumberInputProps> = ({
       >
         {label}
       </span>
-      <input
-        ref={inputRef}
-        type="text"
-        inputMode="numeric"
-        className="scrub-input"
-        disabled={disabled}
-        value={editing ? draft : value !== null ? String(value) : ""}
-        placeholder={placeholder}
-        onFocus={(e) => {
-          cancelledRef.current = false;
-          setEditing(true);
-          setDraft(value !== null ? String(value) : "");
-          e.currentTarget.select();
-        }}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={handleKeyDown}
-        onBlur={() => {
-          if (cancelledRef.current) {
+
+      <div className={`scrub-control${sliderOpen ? " is-open" : ""}${disabled ? " is-disabled" : ""}`}>
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="numeric"
+          className="scrub-input"
+          disabled={disabled}
+          value={editing ? draft : value !== null ? String(value) : ""}
+          placeholder={placeholder}
+          onFocus={(e) => {
             cancelledRef.current = false;
-            return;
-          }
-          commitDraft();
-        }}
-      />
+            setEditing(true);
+            setDraft(value !== null ? String(value) : "");
+            e.currentTarget.select();
+          }}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onBlur={() => {
+            if (cancelledRef.current) {
+              cancelledRef.current = false;
+              return;
+            }
+            commitDraft();
+          }}
+        />
+        <button
+          type="button"
+          className="scrub-slider-trigger"
+          disabled={sliderDisabled}
+          aria-expanded={sliderOpen}
+          aria-label={title ?? label}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => !sliderDisabled && setSliderOpen((v) => !v)}
+        >
+          <ChevronDown size={11} />
+        </button>
+
+        {sliderOpen && (
+          <div
+            className="scrub-slider-popover"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <input
+              type="range"
+              className="ui-range"
+              min={min}
+              max={safeMax}
+              step={1}
+              value={sliderValue}
+              onChange={(e) => onChange(Number(e.target.value))}
+            />
+            <div className="scrub-slider-bounds">
+              <span>{min}</span>
+              <span>{safeMax}</span>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

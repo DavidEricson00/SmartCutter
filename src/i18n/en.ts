@@ -63,6 +63,7 @@ export const en: Record<TranslationKey, string> = {
   "options.keepAreaTitle": "Keep area when switching image",
   "options.addArea": "Area",
   "options.addAreaTitle": "Add area",
+  "options.clearSelection": "Clear",
   "options.numberedAreasAria": "Numbered areas",
   "options.areaN": "Area {n}",
   "options.deleteAreaTitle": "Delete area (Delete)",

@@ -516,6 +516,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <input
                     id="modal-jpeg-q"
                     type="range"
+                    className="ui-range"
                     min={MIN_JPEG_QUALITY}
                     max={MAX_JPEG_QUALITY}
                     step={5}
