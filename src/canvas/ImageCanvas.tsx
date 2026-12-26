@@ -10,6 +10,7 @@ import {
 } from "react-konva";
 import type Konva from "konva";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import appIconUrl from "../../assets/icon.svg";
 import { useT } from "../i18n";
 import { resolveTheme, TransparencyBg } from "../store/preferences";
 import {
@@ -654,6 +655,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({ onOpenImageDialog }) =
       {!image && (
         <div className="empty-state">
           <div className="empty-content">
+            <img src={appIconUrl} alt="" className="empty-icon" draggable={false} />
             <h2>{t("canvas.emptyTitle")}</h2>
             <p>{t("canvas.emptyDesc")}</p>
             <button

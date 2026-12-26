@@ -61,6 +61,7 @@ export const ptBR = {
   "options.keepAreaTitle": "Manter área ao trocar imagem",
   "options.addArea": "Área",
   "options.addAreaTitle": "Adicionar área",
+  "options.clearSelection": "Limpar",
   "options.numberedAreasAria": "Áreas numeradas",
   "options.areaN": "Área {n}",
   "options.deleteAreaTitle": "Excluir área (Delete)",
