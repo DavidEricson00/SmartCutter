@@ -1,144 +1,145 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="Smart Cutter" width="96" height="96" />
+  <img src="src-tauri/icons/128x128@2x.png" alt="Smart Cutter" width="96" height="96" />
 </p>
 
 <h1 align="center">Smart Cutter</h1>
 
 <p align="center">
-  Aplicativo desktop rápido, offline e sem perda de qualidade para recortar e exportar imagens já editadas.
+  A fast, offline, lossless desktop application for cropping and exporting already edited images.
 </p>
 
 <p align="center">
-  <em>Feito para o passo final do fluxo: abrir, recortar e exportar em segundos — sem alterar o arquivo original.</em>
+  <em>Built for the final step of your workflow: open, crop, and export in seconds without modifying the original file.</em>
 </p>
 
 ---
 
-<!-- [TODO: capturar e adicionar o screenshot principal do app em assets/screenshots/main-dark.png] -->
+<!-- [TODO: capture and add the main app screenshot at assets/screenshots/main-dark.png] -->
 <p align="center">
-  <img src="assets/screenshots/main-dark.png" alt="Interface principal do Smart Cutter (tema escuro)" width="820" />
+  <img src="assets/screenshots/main-dark.png" alt="Smart Cutter main interface in dark theme" width="820" />
 </p>
 
-## Por que Smart Cutter?
+## Why Smart Cutter?
 
-Editores completos são ótimos para desenhar e tratar imagens, mas lentos quando você só precisa recortar várias áreas, fatiar uma sprite sheet, remover bordas transparentes ou repetir o mesmo corte em um lote de imagens.
+Full image editors are great for drawing and retouching, but slow when you only need to crop multiple regions, slice a sprite sheet, trim transparent margins, or repeat the same crop across a batch of images.
 
-O **Smart Cutter** foca exclusivamente em **recortar e exportar**:
+**Smart Cutter** focuses exclusively on **cropping and exporting**:
 
-- **Original intacto:** o arquivo de origem nunca é sobrescrito; arquivos existentes na pasta de destino recebem sufixo automático (`_001`, `_002`...).
-- **Processamento em Rust:** o canvas serve apenas para visualização; todo recorte, rotação em 90°, espelhamento e exportação é calculado em Rust diretamente sobre o arquivo original.
-- **Offline e leve:** construído com Tauri 2, React, TypeScript e Rust.
+- **Original file untouched:** source files are never overwritten. Existing files in the output folder receive an automatic numeric suffix (`_001`, `_002`, and so on).
+- **Rust processing:** the canvas is used strictly for visual preview. Every crop, 90-degree rotation, flip, and export is computed in Rust directly from the original file.
+- **Offline and lightweight:** built with Tauri 2, React, TypeScript, and Rust.
 
-## Recursos
+## Features
 
-### Recorte e áreas
-- **Seleção retangular precisa:** alças nos cantos e lados (`Shift` mantém proporção, `Alt`/`Ctrl` redimensiona pelo centro, `Espaço` reposiciona durante o desenho, setas movem 1 px ou 10 px com `Shift`), além de campos numéricos arrastáveis para `X`, `Y`, largura e altura.
-- **Múltiplos recortes numerados (`+ Área`):** marque várias áreas na mesma imagem, navegue pelo carrossel de prévia na janela de exportação e exporte todas de uma vez.
-- **Áreas salvas e JSON:** salve conjuntos de áreas na biblioteca interna (`Editar > Áreas salvas`) ou em arquivo JSON. Ao aplicar em imagens de tamanho diferente, escolha entre manter pixels ou escalar proporcionalmente (inclusive em lote).
-- **Manter área e lote:** abra várias imagens, reordene miniaturas, mantenha a seleção fixa ao trocar de imagem e exporte todas de uma vez respeitando a rotação e o espelhamento de cada uma.
-- **Desfazer e refazer (`Ctrl+Z` / `Ctrl+Y`):** histórico para criação, movimentação, adição e exclusão de áreas.
+### Cropping and areas
+- **Precise rectangular selection:** corner and edge handles (`Shift` keeps aspect ratio, `Alt`/`Ctrl` resizes from the center, `Space` repositions while drawing, arrow keys nudge by 1 px or 10 px with `Shift`), plus scrubbable numeric inputs for `X`, `Y`, width, and height.
+- **Multiple numbered crops (`+ Area`):** define multiple crop regions on the same image, inspect every slice in the export carousel preview, and export all of them at once.
+- **Saved areas and JSON:** store multi-area sets in the built-in library (`Edit > Saved areas`) or as JSON files. When applying an area to an image of a different size, choose between keeping exact pixels or scaling proportionally, including across a batch.
+- **Keep area and batch export:** open multiple images at once, reorder thumbnails, keep the active selection when switching images, and export all open images while respecting each image's own rotation and flip state.
+- **Undo and redo (`Ctrl+Z` / `Ctrl+Y`):** full history for creating, moving, adding, and deleting crop areas.
 
-### Ferramentas especializadas
-- **Grade de Sprites (`G`):** divida por tamanho de célula ou colunas/linhas, com margem, espaçamento, deslocamento (`DX`/`DY`), prévia da grade, aviso de divisão não exata, opção de ignorar células vazias (com contagem real antes de exportar) e saída em subpasta.
-- **Menor Área (`T`):** encontra automaticamente os limites visíveis da imagem com limiar de opacidade, margem opcional e exportação opcional de JSON com as posições.
+### Specialized tools
+- **Sprite Grid (`G`):** slice by cell size or columns and rows, with margin, spacing, offset (`DX`/`DY`), live grid preview, non-exact division warning, skip empty cells with real file count preview, and automatic subfolder export.
+- **Tight Trim (`T`):** automatically detects visible image bounds with an alpha threshold, optional margin, and optional JSON export of original coordinates.
 
-### Agilidade e visualização
-- **Entrada flexível:** arrastar e soltar vários arquivos, abrir pelo diálogo (`Ctrl+O`), colar imagem da área de transferência (`Ctrl+V`) e **Abrir com Smart Cutter** pelo menu do sistema.
-- **Saída rápida:** exportar com prévia (`Ctrl+E`), exportação rápida (`Ctrl+Shift+E`), repetir último corte (`Ctrl+R`) e copiar o recorte selecionado para a área de transferência (`Ctrl+C`).
-- **Formatos suportados:**
-  - **Entrada:** PNG, JPEG, WebP, BMP, TIFF, GIF (primeiro quadro) e ICO, com correção automática de orientação EXIF.
-  - **Saída:** PNG (sem perdas), WebP (sem perdas) e JPEG (com controle de qualidade e aviso).
-- **Padrão de nomes:** combine texto livre com `{name}`, `{index}`, `{row}`, `{col}`, `{width}` e `{height}` (lotes com vários arquivos sempre recebem índice).
-- **Visualização e Preferências (`Ctrl+,`):** temas Claro, Escuro e Sistema; idiomas Português (Brasil), English e Sistema; fundo de transparência configurável; tamanho da interface ajustável (85%–135%); divisórias arrastáveis; modo pixel art (`Exibir > Modo pixel art`); e consulta de atalhos em `Ajuda > Atalhos` (`F1`).
+### Speed and viewing
+- **Flexible input:** drag and drop multiple files, open via dialog (`Ctrl+O`), paste from clipboard (`Ctrl+V`), and **Open with Smart Cutter** from the OS context menu.
+- **Fast output:** export with live Rust preview (`Ctrl+E`), quick export with last settings (`Ctrl+Shift+E`), repeat last crop (`Ctrl+R`), and copy the active crop directly to the clipboard (`Ctrl+C`).
+- **Supported formats:**
+  - **Input:** PNG, JPEG, WebP, BMP, TIFF, GIF (first frame), and ICO, with automatic EXIF orientation handling.
+  - **Output:** PNG (lossless), WebP (lossless), and JPEG (configurable quality with lossy warning).
+- **Filename templates:** combine free text with `{name}`, `{index}`, `{row}`, `{col}`, `{width}`, and `{height}`. Multi-file batches always include an index.
+- **Viewing and Preferences (`Ctrl+,`):** Light, Dark, and System themes; English, Portuguese (Brazil), and System languages; configurable transparency background; adjustable interface size (85% to 135%); resizable panels; pixel art mode (`View > Pixel art mode`); and a read-only shortcut reference (`Help > Shortcuts`, `F1`).
 
-<!-- [TODO: capturar e adicionar screenshots adicionais em assets/screenshots/] -->
+<!-- [TODO: capture and add extra screenshots in assets/screenshots/] -->
 <!--
 <p align="center">
-  <img src="assets/screenshots/main-light.png" alt="Tema claro" width="48%" />
-  <img src="assets/screenshots/export-carousel.png" alt="Janela de exportação com carrossel" width="48%" />
+  <img src="assets/screenshots/main-light.png" alt="Light theme" width="48%" />
+  <img src="assets/screenshots/export-carousel.png" alt="Export dialog with carousel preview" width="48%" />
 </p>
 -->
 
-## Download e instalação
+## Download and installation
 
-Baixe o instalador para o seu sistema na página de Releases:
+Download the installer for your platform from the Releases page:
 
-- [TODO: adicionar link direto para a página de Releases do repositório no GitHub]
-- **Linux:** `.AppImage` e `.deb`
-- **Windows:** instalador `.exe` (NSIS) e `.msi` *(sem assinatura digital, o Windows SmartScreen pode exibir um alerta)*
+- [TODO: add direct link to the GitHub Releases page]
+- **Linux:** `.AppImage` and `.deb`
+- **Windows:** `.exe` (NSIS) and `.msi` *(unsigned builds may trigger a Windows SmartScreen warning)*
 
-> **Status:** versão `0.1.0` em desenvolvimento. [TODO: atualizar versão e compatibilidade testada após validar os instaladores no Linux e no Windows]
+> **Status:** version `0.1.0` in development. [TODO: update version and verified OS compatibility after testing installers on Linux and Windows]
 
-## Como executar a partir do código-fonte
+## Building from source
 
-### Pré-requisitos
-- **Node.js** 22+ e `npm`
-- **Rust** (toolchain estável via `rustup`)
+### Prerequisites
+- **Node.js** 22+ and `npm`
+- **Rust** (stable toolchain via `rustup`)
 - **Linux (Debian/Ubuntu):**
   ```bash
   sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
   ```
-- **Windows:** Microsoft C++ Build Tools e WebView2 (pré-instalado no Windows 10/11).
+- **Windows:** Microsoft C++ Build Tools and WebView2 (pre-installed on Windows 10/11).
 
-### Desenvolvimento e testes
+### Development and tests
 ```bash
-git clone [TODO: URL do repositório GitHub]
+git clone [TODO: GitHub repository URL]
 cd SmartCutter
 npm install
 
-# Rodar o app em desenvolvimento
+# Run the app in development mode
 npm run tauri dev
 
-# Rodar os testes do frontend (Vitest)
+# Run frontend tests (Vitest)
 npm test
 
-# Rodar os testes do núcleo Rust
+# Run Rust core tests
 cd src-tauri && cargo test
 
-# Gerar instaladores localmente
+# Build installers locally
 npm run tauri build
 ```
 
-## Estrutura do projeto
+## Project structure
 
 ```text
 SmartCutter/
-├── assets/                 # Ícone vetorial e screenshots
-├── src/                    # Interface (React + TypeScript + Konva + Zustand)
-│   ├── canvas/             # Visualização, zoom, pan e seleção retangular
-│   ├── components/         # Campos numéricos arrastáveis e Select tematizado
-│   ├── i18n/               # Arquivos de tradução (pt-BR e en)
-│   ├── panels/             # Menus, barras, miniaturas e modais
-│   ├── store/              # Estado global, preferências e layout
-│   └── tools/              # Matemática de retângulo e grade de sprites
-├── src-tauri/              # Núcleo nativo (Rust + Tauri 2)
+├── assets/                 # Vector icon source and screenshots
+├── src/                    # Frontend (React + TypeScript + Konva + Zustand)
+│   ├── canvas/             # Viewport, zoom, pan, and rectangular selection
+│   ├── components/         # Scrubbable numeric inputs and themed Select
+│   ├── i18n/               # Translation files (en and pt-BR)
+│   ├── panels/             # Menus, toolbars, thumbnails, and modals
+│   ├── store/              # Global state, preferences, and layout sizes
+│   └── tools/              # Rectangle and sprite grid math
+├── src-tauri/              # Native core (Rust + Tauri 2)
+│   ├── icons/              # Application icons
 │   └── src/
-│       ├── export/         # Recorte, formatos (PNG/WebP/JPEG) e nomes
-│       ├── formats/        # Inspeção de arquivos e orientação EXIF
-│       ├── sprite/         # Cálculo e exportação de sprite sheets
-│       └── trim/           # Cálculo e exportação da menor área
-└── .github/workflows/      # Build, testes e rascunho de release em tags v*
+│       ├── export/         # Cropping, formats (PNG/WebP/JPEG), and naming
+│       ├── formats/        # File inspection and EXIF orientation
+│       ├── sprite/         # Sprite sheet layout and export
+│       └── trim/           # Tight bounds calculation and export
+└── .github/workflows/      # CI build, tests, and draft release on v* tags
 ```
 
-## Transparência sobre o uso de IA
+## AI transparency
 
-Todo o código-fonte deste projeto foi escrito por IA (**Antigravity**).
+All source code in this project was written by AI (**Antigravity**).
 
-Meu papel no projeto foi o de engenheiro e testador: defini as ideias iniciais, os requisitos e o escopo, escrevi e refinei os prompts, testei o aplicativo, identifiquei bugs, fiz revisões críticas e decidi o que entrava, o que era simplificado e o que era removido.
+My role in the project was engineer and tester: I came up with the initial idea, defined the requirements and scope, wrote and refined the prompts, tested the application, identified bugs, gave critical feedback, and decided what stayed, what was simplified, and what was removed.
 
-## Como contribuir
+## Contributing
 
-Este projeto é software livre: qualquer pessoa pode usar, modificar, adaptar, fazer fork e redistribuir como quiser — inclusive para fins comerciais — nos termos da licença MIT. Contribuições e forks são muito bem-vindos.
+This project is free software. Anyone may use, modify, adapt, fork, and redistribute it for any purpose, including commercial use, under the terms of the MIT License. Contributions and forks are welcome.
 
-1. Faça um fork do repositório e crie uma branch para sua mudança (`git checkout -b fix/minha-correcao` ou `feat/minha-melhoria`).
-2. Mantenha o foco do projeto: o Smart Cutter é uma ferramenta de recorte e exportação, não um editor de imagem.
-3. Todo processamento de exportação deve permanecer em Rust a partir do arquivo original, sem sobrescrever arquivos existentes.
-4. Rode os testes antes de abrir o Pull Request:
+1. Fork the repository and create a branch for your change (`git checkout -b fix/my-fix` or `feat/my-improvement`).
+2. Keep the project focused: Smart Cutter is a cropping and exporting tool, not a full image editor.
+3. Keep all export processing in Rust directly from the original file, and never overwrite existing files.
+4. Run all tests before opening a Pull Request:
    ```bash
    npm test && npm run build && (cd src-tauri && cargo test)
    ```
-5. Abra um Pull Request descrevendo o problema resolvido, como testar e anexando screenshots se houver mudanças visuais.
+5. Open a Pull Request describing the change, how to test it, and include screenshots for any UI updates.
 
-## Licença
+## License
 
-Distribuído sob a licença **MIT**. Qualquer pessoa pode usar, copiar, modificar, mesclar, publicar, distribuir, sublicenciar e/ou vender cópias do software, mantendo o aviso de copyright e a licença. Veja o arquivo [LICENSE](LICENSE) para o texto completo.
+Licensed under the **MIT License**. Anyone can use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the software, as long as the copyright notice and license notice are preserved. See [LICENSE](LICENSE) for the full text.
