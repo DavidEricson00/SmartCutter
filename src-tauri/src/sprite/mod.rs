@@ -1,7 +1,8 @@
 use crate::export::{
     apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format, OutputFormat,
 };
-use image::{DynamicImage, ImageReader};
+use crate::formats::open_image_oriented;
+use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -127,12 +128,7 @@ pub fn count_sprite_cells(req: &SpriteCountRequest) -> Result<SpriteCountResult,
             source_path.display()
         ));
     }
-    let img: DynamicImage = ImageReader::open(source_path)
-        .map_err(|e| format!("Erro ao abrir imagem: {e}"))?
-        .with_guessed_format()
-        .map_err(|e| format!("Erro ao detectar formato: {e}"))?
-        .decode()
-        .map_err(|e| format!("Erro ao decodificar imagem: {e}"))?;
+    let img: DynamicImage = open_image_oriented(source_path)?;
 
     let oriented = apply_lossless_transform(img, req.rotation, req.flip_h, req.flip_v)?;
     let layout = compute_sprite_grid(
@@ -315,12 +311,7 @@ pub fn export_sprite_sheet(recipe: &SpriteRecipe) -> Result<SpriteExportResult, 
         ));
     }
 
-    let img: DynamicImage = ImageReader::open(source_path)
-        .map_err(|e| format!("Erro ao abrir imagem original: {e}"))?
-        .with_guessed_format()
-        .map_err(|e| format!("Erro ao detectar formato da imagem: {e}"))?
-        .decode()
-        .map_err(|e| format!("Erro ao decodificar imagem original: {e}"))?;
+    let img: DynamicImage = open_image_oriented(source_path)?;
 
     let oriented = apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)?;
     let layout = compute_sprite_grid(

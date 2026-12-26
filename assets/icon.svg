@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E82F5" />
+      <stop offset="100%" stop-color="#0E4DA4" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#93C5FD" />
+      <stop offset="100%" stop-color="#60A5FA" />
+    </linearGradient>
+  </defs>
+  <!-- Rounded square badge: high contrast on both light and dark taskbars -->
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#bg)" />
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="14" />
+
+  <!-- Subtle diagonal cut line behind crop frame -->
+  <line x1="252" y1="772" x2="772" y2="252" stroke="url(#accent)" stroke-width="44" stroke-linecap="round" opacity="0.92" />
+
+  <!-- Minimalist interlocking geometric crop marks -->
+  <!-- Top-left L (vertical bar + horizontal top bar extending right) -->
+  <path
+    d="M 336 220 L 336 688 L 804 688"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="64"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Bottom-right L (horizontal top bar + vertical right bar extending down) -->
+  <path
+    d="M 220 336 L 688 336 L 688 804"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-width="64"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

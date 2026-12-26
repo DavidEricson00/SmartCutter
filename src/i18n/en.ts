@@ -10,6 +10,8 @@ export const en: Record<TranslationKey, string> = {
   "menu.mainAria": "Main menu",
 
   "menu.file.open": "Open image(s)...",
+  "menu.file.paste": "Paste image",
+  "menu.file.closeImage": "Close image",
   "menu.file.export": "Export...",
   "menu.file.quickExport": "Quick export",
   "menu.file.repeatLast": "Repeat last crop",
@@ -18,6 +20,7 @@ export const en: Record<TranslationKey, string> = {
 
   "menu.edit.undo": "Undo",
   "menu.edit.redo": "Redo",
+  "menu.edit.copyCrop": "Copy selected crop",
   "menu.edit.selectAll": "Select all",
   "menu.edit.clearSelection": "Clear selection",
   "menu.edit.keepArea": "Keep area when switching image",
@@ -29,6 +32,7 @@ export const en: Record<TranslationKey, string> = {
   "menu.image.flipH": "Flip horizontal",
   "menu.image.flipV": "Flip vertical",
 
+  "menu.view.pixelArt": "Pixel art mode",
   "menu.view.resetLayout": "Reset default layout",
 
   "menu.help.shortcuts": "Shortcuts",
@@ -289,6 +293,9 @@ export const en: Record<TranslationKey, string> = {
   "shortcuts.section.mouse": "Mouse gestures",
 
   "shortcuts.open": "Open image(s)",
+  "shortcuts.paste": "Paste image from clipboard",
+  "shortcuts.copyCrop": "Copy selected crop",
+  "shortcuts.closeImage": "Close active image",
   "shortcuts.export": "Open export dialog",
   "shortcuts.quickExport": "Quick export",
   "shortcuts.repeat": "Repeat last crop",
@@ -366,4 +373,9 @@ export const en: Record<TranslationKey, string> = {
   "toast.batchSavedAppliedDetail": "Saved area applied to all",
   "toast.noLastCrop": "No previous crop to repeat",
   "toast.openImageFirst": "Open an image first",
+  "toast.pastedImage": "Image pasted from clipboard",
+  "toast.pasteErr": "Could not paste image",
+  "toast.copiedCrop": "Crop copied ({w}×{h} px)",
+  "toast.copyErr": "Error copying crop",
+  "toast.selectToCopy": "Draw a selection to copy",
 };

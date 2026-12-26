@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -39,7 +40,7 @@ import {
 } from "./tools/rectangle/rectMath";
 import "./App.css";
 
-const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"];
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico"];
 
 interface SpriteExportResult {
   outputSubfolder: string;
@@ -302,6 +303,92 @@ function App() {
       });
     }
   }, [openImagePaths, setToast]);
+
+  const handlePasteImage = useCallback(async () => {
+    try {
+      const info = await invoke<ImageInfo>("paste_clipboard_image");
+      addImages([info]);
+      setToast({
+        kind: "success",
+        title: tr("toast.pastedImage"),
+        detail: `${info.width}×${info.height} px`,
+      });
+    } catch (err) {
+      setToast({
+        kind: "warning",
+        title: tr("toast.pasteErr"),
+        detail: String(err),
+      });
+    }
+  }, [addImages, setToast]);
+
+  const handleCopyCrop = useCallback(async () => {
+    const state = useEditorStore.getState();
+    if (!state.image || !state.selection) {
+      setToast({
+        kind: "warning",
+        title: tr("toast.selectToCopy"),
+      });
+      return;
+    }
+    try {
+      const [w, h] = await invoke<[number, number]>("copy_crop_to_clipboard", {
+        sourcePath: state.image.path,
+        rotation: state.rotation,
+        flipH: state.flipH,
+        flipV: state.flipV,
+        area: state.selection,
+      });
+      setToast({
+        kind: "success",
+        title: tr("toast.copiedCrop", { w, h }),
+      });
+    } catch (err) {
+      setToast({
+        kind: "error",
+        title: tr("toast.copyErr"),
+        detail: String(err),
+      });
+    }
+  }, [setToast]);
+
+  const handleCloseActiveImage = useCallback(() => {
+    const state = useEditorStore.getState();
+    if (state.activeImageIndex >= 0) {
+      state.requestCloseImage(state.activeImageIndex);
+    }
+  }, []);
+
+  // Open images passed via OS "Open with Smart Cutter" (initial args + single-instance event)
+  useEffect(() => {
+    invoke<string[]>("get_launch_files")
+      .then((paths) => {
+        if (paths.length > 0) void openImagePaths(paths);
+      })
+      .catch(() => {
+        // Running outside Tauri
+      });
+
+    let unlisten: (() => void) | undefined;
+    let active = true;
+    listen<string[]>("open-files", (event) => {
+      if (active && Array.isArray(event.payload) && event.payload.length > 0) {
+        void openImagePaths(event.payload);
+      }
+    })
+      .then((fn) => {
+        if (active) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {
+        // Running outside Tauri
+      });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [openImagePaths]);
 
   const handlePickOutputDir = useCallback(async () => {
     try {
@@ -1354,6 +1441,15 @@ function App() {
       } else if (key === "o") {
         e.preventDefault();
         void handleOpenImagesDialog();
+      } else if (key === "v" && !isInputFocused(e.target)) {
+        e.preventDefault();
+        void handlePasteImage();
+      } else if (key === "c" && !isInputFocused(e.target)) {
+        e.preventDefault();
+        void handleCopyCrop();
+      } else if (key === "w" && !isInputFocused(e.target)) {
+        e.preventDefault();
+        handleCloseActiveImage();
       } else if (key === "a" && !isInputFocused(e.target)) {
         const state = useEditorStore.getState();
         if (!state.image) return;
@@ -1373,7 +1469,10 @@ function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     executeExport,
+    handleCloseActiveImage,
+    handleCopyCrop,
     handleOpenImagesDialog,
+    handlePasteImage,
     handleRepeatLastCrop,
     openExportModal,
     setPreferencesModalOpen,
@@ -1384,6 +1483,9 @@ function App() {
     <div className="app-shell">
       <MenuBar
         onOpenImages={handleOpenImagesDialog}
+        onPasteImage={() => void handlePasteImage()}
+        onCopyCrop={() => void handleCopyCrop()}
+        onCloseActiveImage={handleCloseActiveImage}
         onOpenExportModal={() => openExportModal("active")}
         onQuickExport={() => void executeExport("active")}
         onRepeatLastCrop={() => void handleRepeatLastCrop()}

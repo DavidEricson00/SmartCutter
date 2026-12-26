@@ -1,7 +1,8 @@
 use crate::export::{
     apply_lossless_transform, default_jpeg_quality, naming, save_image_in_format, OutputFormat,
 };
-use image::{DynamicImage, ImageFormat, ImageReader};
+use crate::formats::open_image_oriented;
+use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -61,33 +62,6 @@ pub struct TrimExportResult {
     pub output_path: String,
     pub file_name: String,
     pub bounds: TrimBounds,
-    pub json_path: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CommonBoxRecipe {
-    pub source_paths: Vec<String>,
-    pub output_dir: String,
-    #[serde(default)]
-    pub alpha_threshold: u8,
-    #[serde(default)]
-    pub margin: u32,
-    #[serde(default)]
-    pub save_json: bool,
-    #[serde(default)]
-    pub rotation: u16,
-    #[serde(default)]
-    pub flip_h: bool,
-    #[serde(default)]
-    pub flip_v: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CommonBoxExportResult {
-    pub common_bounds: TrimBounds,
-    pub exported_files: Vec<String>,
     pub json_path: Option<String>,
 }
 
@@ -183,15 +157,7 @@ fn load_and_transform(
     flip_h: bool,
     flip_v: bool,
 ) -> Result<DynamicImage, String> {
-    if !path.exists() {
-        return Err(format!("Arquivo não encontrado: {}", path.display()));
-    }
-    let img = ImageReader::open(path)
-        .map_err(|e| format!("Erro ao abrir '{}': {e}", path.display()))?
-        .with_guessed_format()
-        .map_err(|e| format!("Erro ao detectar formato de '{}': {e}", path.display()))?
-        .decode()
-        .map_err(|e| format!("Erro ao decodificar '{}': {e}", path.display()))?;
+    let img = open_image_oriented(path)?;
     apply_lossless_transform(img, rotation, flip_h, flip_v)
 }
 
@@ -293,113 +259,6 @@ pub fn export_trim_png(recipe: &TrimRecipe) -> Result<TrimExportResult, String> 
     })
 }
 
-pub fn export_common_box(recipe: &CommonBoxRecipe) -> Result<CommonBoxExportResult, String> {
-    if recipe.source_paths.is_empty() {
-        return Err("Selecione pelo menos uma imagem para a caixa comum.".to_string());
-    }
-    let output_dir = Path::new(&recipe.output_dir);
-    if !output_dir.exists() || !output_dir.is_dir() {
-        return Err(format!(
-            "Pasta de destino inválida: {}",
-            output_dir.display()
-        ));
-    }
-
-    let mut loaded: Vec<(String, DynamicImage)> = Vec::with_capacity(recipe.source_paths.len());
-    let mut min_w = u32::MAX;
-    let mut min_h = u32::MAX;
-    let mut union_extents: Option<(u32, u32, u32, u32)> = None;
-
-    for path_str in &recipe.source_paths {
-        let path = Path::new(path_str);
-        let img = load_and_transform(path, recipe.rotation, recipe.flip_h, recipe.flip_v)?;
-        min_w = min_w.min(img.width());
-        min_h = min_h.min(img.height());
-
-        if let Some((lx, ly, rx, ry)) = find_raw_visible_extents(&img, recipe.alpha_threshold) {
-            union_extents = Some(match union_extents {
-                None => (lx, ly, rx, ry),
-                Some((ux1, uy1, ux2, uy2)) => (ux1.min(lx), uy1.min(ly), ux2.max(rx), uy2.max(ry)),
-            });
-        }
-        loaded.push((path_str.clone(), img));
-    }
-
-    let extents = union_extents.ok_or_else(|| {
-        "Nenhum pixel visível encontrado nas imagens selecionadas acima do limiar.".to_string()
-    })?;
-
-    let common_bounds = apply_margin_to_extents(extents, min_w, min_h, recipe.margin);
-    if common_bounds.width == 0 || common_bounds.height == 0 {
-        return Err(
-            "A caixa comum calculada está fora dos limites da menor imagem do lote.".to_string(),
-        );
-    }
-
-    let mut exported_files = Vec::with_capacity(loaded.len());
-    let mut items = Vec::with_capacity(loaded.len());
-
-    for (path_str, img) in &loaded {
-        let src_path = Path::new(path_str);
-        let stem = src_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("camada");
-        let out_path = naming::resolve_unique_path(output_dir, stem, "png", Some(src_path));
-        let cropped = img.crop_imm(
-            common_bounds.x,
-            common_bounds.y,
-            common_bounds.width,
-            common_bounds.height,
-        );
-        cropped
-            .save_with_format(&out_path, ImageFormat::Png)
-            .map_err(|e| format!("Erro ao salvar '{}': {e}", out_path.display()))?;
-
-        let out_name = out_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("camada.png")
-            .to_string();
-
-        items.push(TrimPositionItem {
-            source_file: src_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("camada")
-                .to_string(),
-            output_file: out_name,
-            x: common_bounds.x,
-            y: common_bounds.y,
-            width: common_bounds.width,
-            height: common_bounds.height,
-            original_width: img.width(),
-            original_height: img.height(),
-        });
-        exported_files.push(out_path.to_string_lossy().to_string());
-    }
-
-    let json_path = if recipe.save_json {
-        let jpath = naming::resolve_unique_path(output_dir, "caixa_comum_posicoes", "json", None);
-        let manifest = PositionsManifest {
-            common_bounds: common_bounds.clone(),
-            items,
-        };
-        let serialized = serde_json::to_string_pretty(&manifest)
-            .map_err(|e| format!("Erro ao gerar JSON: {e}"))?;
-        fs::write(&jpath, serialized).map_err(|e| format!("Erro ao salvar JSON: {e}"))?;
-        Some(jpath.to_string_lossy().to_string())
-    } else {
-        None
-    };
-
-    Ok(CommonBoxExportResult {
-        common_bounds,
-        exported_files,
-        json_path,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,73 +312,6 @@ mod tests {
         assert_eq!(exported.get_pixel(0, 0)[3], 0);
         assert_eq!(*exported.get_pixel(2, 2), Rgba([50, 150, 220, 255]));
         assert_eq!(*exported.get_pixel(11, 9), Rgba([50, 150, 220, 255]));
-    }
-
-    #[test]
-    fn common_box_keeps_two_layers_aligned_and_writes_positions_json() {
-        let dir = tempdir().unwrap();
-        let layer_a = dir.path().join("camada_corpo.png");
-        let layer_b = dir.path().join("camada_espada.png");
-        let out_dir = dir.path().join("saida");
-        fs::create_dir_all(&out_dir).unwrap();
-
-        // Both layers are 50x50
-        // Layer A has pixels at (10..20, 15..30)
-        let mut img_a = RgbaImage::from_pixel(50, 50, Rgba([0, 0, 0, 0]));
-        for y in 15..30 {
-            for x in 10..20 {
-                img_a.put_pixel(x, y, Rgba([200, 50, 50, 255]));
-            }
-        }
-        img_a.save(&layer_a).unwrap();
-
-        // Layer B has pixels at (18..35, 10..22)
-        let mut img_b = RgbaImage::from_pixel(50, 50, Rgba([0, 0, 0, 0]));
-        for y in 10..22 {
-            for x in 18..35 {
-                img_b.put_pixel(x, y, Rgba([50, 200, 50, 255]));
-            }
-        }
-        img_b.save(&layer_b).unwrap();
-
-        // Union box: x=10..35 (w=25), y=10..30 (h=20)
-        let recipe = CommonBoxRecipe {
-            source_paths: vec![
-                layer_a.to_string_lossy().to_string(),
-                layer_b.to_string_lossy().to_string(),
-            ],
-            output_dir: out_dir.to_string_lossy().to_string(),
-            alpha_threshold: 0,
-            margin: 0,
-            save_json: true,
-            rotation: 0,
-            flip_h: false,
-            flip_v: false,
-        };
-
-        let res = export_common_box(&recipe).unwrap();
-        assert_eq!(res.common_bounds.x, 10);
-        assert_eq!(res.common_bounds.y, 10);
-        assert_eq!(res.common_bounds.width, 25);
-        assert_eq!(res.common_bounds.height, 20);
-        assert_eq!(res.exported_files.len(), 2);
-
-        let out_a = image::open(&res.exported_files[0]).unwrap().to_rgba8();
-        let out_b = image::open(&res.exported_files[1]).unwrap().to_rgba8();
-        assert_eq!(out_a.dimensions(), (25, 20));
-        assert_eq!(out_b.dimensions(), (25, 20));
-
-        // Overlap pixel (18, 15) in original -> (8, 5) in BOTH exported layers!
-        assert_eq!(*out_a.get_pixel(8, 5), Rgba([200, 50, 50, 255]));
-        assert_eq!(*out_b.get_pixel(8, 5), Rgba([50, 200, 50, 255]));
-
-        // Verify JSON file exists and parses cleanly
-        let json_path = res.json_path.unwrap();
-        let json_text = fs::read_to_string(&json_path).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json_text).unwrap();
-        assert_eq!(parsed["commonBounds"]["x"], 10);
-        assert_eq!(parsed["commonBounds"]["y"], 10);
-        assert_eq!(parsed["items"].as_array().unwrap().len(), 2);
     }
 
     #[test]

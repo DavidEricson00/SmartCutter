@@ -1,8 +1,9 @@
 pub mod naming;
 
+use crate::formats::open_image_oriented;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::webp::WebPEncoder;
-use image::{ColorType, DynamicImage, ImageFormat, ImageReader, Rgb, RgbImage, RgbaImage};
+use image::{ColorType, DynamicImage, ImageFormat, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{BufWriter, Cursor};
@@ -186,23 +187,6 @@ struct LegacySavedAreaJson {
 enum SavedAreaJsonInput {
     Multi(RawMultiSavedAreaJson),
     Legacy(LegacySavedAreaJson),
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchCropRecipe {
-    pub source_paths: Vec<String>,
-    pub output_dir: String,
-    #[serde(default)]
-    pub rotation: u16,
-    #[serde(default)]
-    pub flip_h: bool,
-    #[serde(default)]
-    pub flip_v: bool,
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -413,97 +397,6 @@ pub fn encode_rgba_png_base64(img: &RgbaImage) -> Result<String, String> {
     Ok(base64_encode(&buf.into_inner()))
 }
 
-pub fn export_batch_crop_png(recipe: &BatchCropRecipe) -> Result<BatchCropResult, String> {
-    if recipe.source_paths.is_empty() {
-        return Err("Nenhuma imagem informada para exportação em lote.".to_string());
-    }
-    if recipe.width == 0 || recipe.height == 0 {
-        return Err("A área de corte precisa ter largura e altura maiores que zero.".to_string());
-    }
-    let output_dir = Path::new(&recipe.output_dir);
-    if !output_dir.exists() || !output_dir.is_dir() {
-        return Err(format!(
-            "Pasta de destino inválida: {}",
-            output_dir.display()
-        ));
-    }
-
-    let mut exported_files = Vec::new();
-    let mut skipped = Vec::new();
-
-    for src in &recipe.source_paths {
-        let src_path = Path::new(src);
-        let file_name = src_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("imagem")
-            .to_string();
-
-        let opened = ImageReader::open(src_path)
-            .map_err(|e| format!("Erro ao abrir: {e}"))
-            .and_then(|r| {
-                r.with_guessed_format()
-                    .map_err(|e| format!("Erro ao detectar formato: {e}"))
-            })
-            .and_then(|r| r.decode().map_err(|e| format!("Erro ao decodificar: {e}")))
-            .and_then(|img| {
-                apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)
-            });
-
-        let oriented = match opened {
-            Ok(img) => img,
-            Err(reason) => {
-                skipped.push(BatchCropSkipped {
-                    source_path: src.clone(),
-                    file_name,
-                    reason,
-                });
-                continue;
-            }
-        };
-
-        let end_x = recipe.x.saturating_add(recipe.width);
-        let end_y = recipe.y.saturating_add(recipe.height);
-        if end_x > oriented.width() || end_y > oriented.height() {
-            skipped.push(BatchCropSkipped {
-                source_path: src.clone(),
-                file_name: file_name.clone(),
-                reason: format!(
-                    "Imagem {}×{} menor que a área ({}×{} em {}, {})",
-                    oriented.width(),
-                    oriented.height(),
-                    recipe.width,
-                    recipe.height,
-                    recipe.x,
-                    recipe.y
-                ),
-            });
-            continue;
-        }
-
-        let cropped = oriented.crop_imm(recipe.x, recipe.y, recipe.width, recipe.height);
-        let stem = src_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("corte");
-        let out_path = naming::resolve_unique_path(output_dir, stem, "png", Some(src_path));
-        if let Err(e) = cropped.save_with_format(&out_path, ImageFormat::Png) {
-            skipped.push(BatchCropSkipped {
-                source_path: src.clone(),
-                file_name,
-                reason: format!("Erro ao salvar PNG: {e}"),
-            });
-            continue;
-        }
-        exported_files.push(out_path.to_string_lossy().to_string());
-    }
-
-    Ok(BatchCropResult {
-        exported_files,
-        skipped,
-    })
-}
-
 pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult, String> {
     if recipe.areas.is_empty() {
         return Err("Nenhuma área informada para exportação.".to_string());
@@ -523,13 +416,7 @@ pub fn export_multi_crop_png(recipe: &MultiCropRecipe) -> Result<MultiCropResult
         ));
     }
 
-    let img = ImageReader::open(source_path)
-        .map_err(|e| format!("Erro ao abrir imagem original: {e}"))?
-        .with_guessed_format()
-        .map_err(|e| format!("Erro ao detectar formato da imagem: {e}"))?
-        .decode()
-        .map_err(|e| format!("Erro ao decodificar imagem original: {e}"))?;
-
+    let img = open_image_oriented(source_path)?;
     let oriented = apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)?;
     let (img_w, img_h) = (oriented.width(), oriented.height());
 
@@ -633,13 +520,7 @@ pub fn export_batch_items_png(recipe: &BatchItemsRecipe) -> Result<BatchCropResu
         let item_flip_h = item.flip_h.unwrap_or(recipe.flip_h);
         let item_flip_v = item.flip_v.unwrap_or(recipe.flip_v);
 
-        let opened = ImageReader::open(src_path)
-            .map_err(|e| format!("Erro ao abrir: {e}"))
-            .and_then(|r| {
-                r.with_guessed_format()
-                    .map_err(|e| format!("Erro ao detectar formato: {e}"))
-            })
-            .and_then(|r| r.decode().map_err(|e| format!("Erro ao decodificar: {e}")))
+        let opened = open_image_oriented(src_path)
             .and_then(|img| apply_lossless_transform(img, item_rot, item_flip_h, item_flip_v));
 
         let oriented = match opened {
@@ -808,13 +689,7 @@ pub fn crop_and_export_png(recipe: &CropRecipe) -> Result<ExportResult, String> 
         ));
     }
 
-    let img = ImageReader::open(source_path)
-        .map_err(|e| format!("Erro ao abrir imagem original: {e}"))?
-        .with_guessed_format()
-        .map_err(|e| format!("Erro ao detectar formato da imagem: {e}"))?
-        .decode()
-        .map_err(|e| format!("Erro ao decodificar imagem original: {e}"))?;
-
+    let img = open_image_oriented(source_path)?;
     let oriented = apply_lossless_transform(img, recipe.rotation, recipe.flip_h, recipe.flip_v)?;
     let area = CropArea {
         x: recipe.x,
@@ -1190,44 +1065,6 @@ mod tests {
         .unwrap();
         let err = load_area_json(&only_removed_path).unwrap_err();
         assert!(err.contains("não suportadas"));
-    }
-
-    #[test]
-    fn batch_crop_exports_valid_images_and_skips_too_small_without_miscropping() {
-        let dir = tempdir().unwrap();
-        let big_path = dir.path().join("grande.png");
-        let small_path = dir.path().join("pequena.png");
-        let out_dir = dir.path().join("saida");
-        fs::create_dir_all(&out_dir).unwrap();
-
-        let big = make_pattern_image(40, 40);
-        let small = make_pattern_image(12, 12);
-        big.save(&big_path).unwrap();
-        small.save(&small_path).unwrap();
-
-        let recipe = BatchCropRecipe {
-            source_paths: vec![
-                big_path.to_string_lossy().to_string(),
-                small_path.to_string_lossy().to_string(),
-            ],
-            output_dir: out_dir.to_string_lossy().to_string(),
-            rotation: 0,
-            flip_h: false,
-            flip_v: false,
-            x: 10,
-            y: 10,
-            width: 20,
-            height: 20,
-        };
-
-        let res = export_batch_crop_png(&recipe).unwrap();
-        assert_eq!(res.exported_files.len(), 1);
-        assert_eq!(res.skipped.len(), 1);
-        assert_eq!(res.skipped[0].file_name, "pequena.png");
-
-        let exported = image::open(&res.exported_files[0]).unwrap().to_rgba8();
-        assert_eq!(exported.dimensions(), (20, 20));
-        assert_eq!(exported.get_pixel(0, 0), big.get_pixel(10, 10));
     }
 
     #[test]
