@@ -47,8 +47,10 @@ fn get_launch_files(state: tauri::State<LaunchFiles>) -> Vec<String> {
 }
 
 #[tauri::command]
-fn inspect_image(path: String) -> Result<ImageInfo, String> {
-    formats::inspect_image(Path::new(&path))
+async fn inspect_image(path: String) -> Result<ImageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || formats::inspect_image(Path::new(&path)))
+        .await
+        .map_err(|e| format!("Erro ao inspecionar imagem: {e}"))?
 }
 
 #[tauri::command]
